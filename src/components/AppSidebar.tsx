@@ -1,0 +1,448 @@
+import { useEffect, useRef, useState, KeyboardEvent } from "react";
+import { Link, useRouterState, useNavigate } from "@tanstack/react-router";
+import {
+  MessageSquare,
+  Database,
+  FolderUp,
+  BarChart3,
+  Settings,
+  ChevronsUpDown,
+  Check,
+  Sparkles,
+  Plus,
+  MoreHorizontal,
+  Pencil,
+  Trash2,
+} from "lucide-react";
+import { motion, AnimatePresence } from "framer-motion";
+import {
+  Sidebar,
+  SidebarContent,
+  SidebarFooter,
+  SidebarGroup,
+  SidebarGroupContent,
+  SidebarGroupLabel,
+  SidebarHeader,
+  SidebarMenu,
+  SidebarMenuButton,
+  SidebarMenuItem,
+  useSidebar,
+} from "@/components/ui/sidebar";
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuSeparator,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu";
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+} from "@/components/ui/alert-dialog";
+import { cn } from "@/lib/utils";
+import { useMindvault, Thread } from "@/context/MindvaultContext";
+
+const navItems = [
+  { title: "Chat", url: "/", icon: MessageSquare },
+  { title: "Knowledge Base", url: "/knowledge", icon: Database },
+  { title: "Documents Vault", url: "/vault", icon: FolderUp },
+  { title: "Analytics", url: "/analytics", icon: BarChart3 },
+  { title: "Settings", url: "/settings", icon: Settings },
+];
+
+// ---------------------------------------------------------------------------
+// Thread row — inline rename, three-dot menu, active state
+// ---------------------------------------------------------------------------
+
+interface ThreadRowProps {
+  thread: Thread;
+  isActive: boolean;
+  isOnChatRoute: boolean;
+  onSelect: () => void;
+  onRequestRename: () => void;
+  onRequestDelete: () => void;
+  renaming: boolean;
+  onCommitRename: (next: string) => void;
+  onCancelRename: () => void;
+}
+
+function ThreadRow({
+  thread,
+  isActive,
+  isOnChatRoute,
+  onSelect,
+  onRequestRename,
+  onRequestDelete,
+  renaming,
+  onCommitRename,
+  onCancelRename,
+}: ThreadRowProps) {
+  const [draft, setDraft] = useState(thread.title);
+  const inputRef = useRef<HTMLInputElement>(null);
+
+  // Reset the draft whenever rename mode is (re)entered so the input always
+  // reflects the current title rather than a stale buffer.
+  useEffect(() => {
+    if (renaming) {
+      setDraft(thread.title);
+      // Defer focus so the input is mounted; selectAll for fast retyping.
+      requestAnimationFrame(() => {
+        inputRef.current?.focus();
+        inputRef.current?.select();
+      });
+    }
+  }, [renaming, thread.title]);
+
+  const commit = () => onCommitRename(draft);
+  const cancel = () => {
+    setDraft(thread.title);
+    onCancelRename();
+  };
+
+  const onKey = (e: KeyboardEvent<HTMLInputElement>) => {
+    if (e.key === "Enter") {
+      e.preventDefault();
+      commit();
+    } else if (e.key === "Escape") {
+      e.preventDefault();
+      cancel();
+    }
+  };
+
+  // The active state only "wins" when the user is on the chat route. On
+  // /knowledge or /vault the thread can still be the *selected context*
+  // but the chat isn't what's on screen, so a softer pill reads better.
+  const showActiveGlow = isActive && isOnChatRoute;
+
+  return (
+    <SidebarMenuItem>
+      <div
+        className={cn(
+          "group relative flex items-center rounded-md transition-colors",
+          showActiveGlow
+            ? "bg-sidebar-accent"
+            : isActive
+              ? "bg-sidebar-accent/60"
+              : "hover:bg-sidebar-accent/50",
+        )}
+      >
+        {showActiveGlow && (
+          <motion.span
+            layoutId="sidebar-thread-active"
+            className="absolute inset-0 rounded-md bg-gradient-violet opacity-[0.18] pointer-events-none"
+            transition={{ type: "spring", stiffness: 380, damping: 32 }}
+          />
+        )}
+
+        {renaming ? (
+          <div className="flex-1 px-2 py-1.5 relative z-10">
+            <input
+              ref={inputRef}
+              value={draft}
+              onChange={(e) => setDraft(e.target.value)}
+              onKeyDown={onKey}
+              onBlur={commit}
+              className="w-full bg-transparent text-sm outline-none border-b border-primary/60 pb-0.5"
+              maxLength={80}
+            />
+          </div>
+        ) : (
+          <button
+            type="button"
+            onClick={onSelect}
+            onDoubleClick={onRequestRename}
+            className="flex-1 min-w-0 text-left px-2 py-1.5 relative z-10"
+            title={thread.title}
+          >
+            <span className="block truncate text-sm">{thread.title}</span>
+          </button>
+        )}
+
+        {!renaming && (
+          <DropdownMenu>
+            <DropdownMenuTrigger asChild>
+              <button
+                type="button"
+                aria-label={`Options for ${thread.title}`}
+                onClick={(e) => e.stopPropagation()}
+                className={cn(
+                  "relative z-10 mr-1 h-7 w-7 inline-flex items-center justify-center rounded-md",
+                  "text-muted-foreground hover:text-foreground hover:bg-sidebar-border/60",
+                  "opacity-0 group-hover:opacity-100 data-[state=open]:opacity-100",
+                  "focus:opacity-100 focus:outline-none transition-opacity",
+                  isActive && "opacity-100",
+                )}
+              >
+                <MoreHorizontal className="h-3.5 w-3.5" />
+              </button>
+            </DropdownMenuTrigger>
+            <DropdownMenuContent align="end" className="w-44">
+              <DropdownMenuItem onClick={onRequestRename} className="gap-2 text-sm">
+                <Pencil className="h-3.5 w-3.5" />
+                Rename Thread
+              </DropdownMenuItem>
+              <DropdownMenuSeparator />
+              <DropdownMenuItem
+                onClick={onRequestDelete}
+                className="gap-2 text-sm text-destructive focus:text-destructive"
+              >
+                <Trash2 className="h-3.5 w-3.5" />
+                Delete Thread
+              </DropdownMenuItem>
+            </DropdownMenuContent>
+          </DropdownMenu>
+        )}
+      </div>
+    </SidebarMenuItem>
+  );
+}
+
+// ---------------------------------------------------------------------------
+// Sidebar
+// ---------------------------------------------------------------------------
+
+export function AppSidebar() {
+  const { state } = useSidebar();
+  const collapsed = state === "collapsed";
+  const pathname = useRouterState({ select: (s) => s.location.pathname });
+  const navigate = useNavigate();
+
+  const {
+    workspaces,
+    activeWorkspace,
+    setActiveWorkspace,
+    workspaceThreads,
+    activeThreadId,
+    setActiveThread,
+    createThread,
+    renameThread,
+    deleteThread,
+    storageUsedMb,
+    storageQuotaMb,
+  } = useMindvault();
+
+  const pct = Math.min(100, (storageUsedMb / storageQuotaMb) * 100);
+  const isOnChatRoute = pathname === "/";
+
+  const [renamingId, setRenamingId] = useState<string | null>(null);
+  const [pendingDelete, setPendingDelete] = useState<Thread | null>(null);
+
+  const onSelectThread = (id: string) => {
+    setActiveThread(id);
+    // Selecting a thread always means "I want to see this conversation," so
+    // we route to the chat view if the user is somewhere else.
+    if (!isOnChatRoute) void navigate({ to: "/" });
+  };
+
+  const onNewThread = () => {
+    createThread();
+    if (!isOnChatRoute) void navigate({ to: "/" });
+  };
+
+  const onCommitRename = (id: string, next: string) => {
+    renameThread(id, next);
+    setRenamingId(null);
+  };
+
+  const confirmDelete = () => {
+    if (pendingDelete) {
+      deleteThread(pendingDelete.id);
+      setPendingDelete(null);
+    }
+  };
+
+  return (
+    <Sidebar collapsible="icon" className="border-r border-sidebar-border">
+      <SidebarHeader className="p-3">
+        <div className="flex items-center gap-2 px-1 py-1">
+          <div className="h-8 w-8 rounded-lg bg-gradient-violet shadow-glow flex items-center justify-center">
+            <Sparkles className="h-4 w-4 text-primary-foreground" />
+          </div>
+          {!collapsed && (
+            <div className="flex flex-col leading-tight">
+              <span className="text-sm font-semibold tracking-tight">MINDVAULT</span>
+              <span className="text-[10px] uppercase tracking-[0.18em] text-muted-foreground">private knowledge OS</span>
+            </div>
+          )}
+        </div>
+
+        {!collapsed && (
+          <DropdownMenu>
+            <DropdownMenuTrigger asChild>
+              <button className="mt-3 w-full flex items-center justify-between gap-2 rounded-lg border border-sidebar-border bg-sidebar-accent/40 hover:bg-sidebar-accent transition px-3 py-2 text-left">
+                <span className="flex items-center gap-2 min-w-0">
+                  <span className="text-base">{activeWorkspace.emoji}</span>
+                  <span className="truncate text-sm font-medium">{activeWorkspace.name}</span>
+                </span>
+                <ChevronsUpDown className="h-3.5 w-3.5 text-muted-foreground shrink-0" />
+              </button>
+            </DropdownMenuTrigger>
+            <DropdownMenuContent align="start" className="w-56">
+              {workspaces.map((w) => (
+                <DropdownMenuItem key={w.id} onClick={() => setActiveWorkspace(w)} className="gap-2">
+                  <span>{w.emoji}</span>
+                  <span className="flex-1">{w.name}</span>
+                  {w.id === activeWorkspace.id && <Check className="h-3.5 w-3.5" />}
+                </DropdownMenuItem>
+              ))}
+            </DropdownMenuContent>
+          </DropdownMenu>
+        )}
+      </SidebarHeader>
+
+      <SidebarContent className="px-2">
+        {/* ------------------------------ Navigate ------------------------------ */}
+        <SidebarGroup>
+          {!collapsed && <SidebarGroupLabel className="text-[10px] uppercase tracking-[0.18em]">Navigate</SidebarGroupLabel>}
+          <SidebarGroupContent>
+            <SidebarMenu>
+              {navItems.map((item) => {
+                const active = pathname === item.url;
+                return (
+                  <SidebarMenuItem key={item.url}>
+                    <SidebarMenuButton asChild isActive={active} className="relative h-9">
+                      <Link to={item.url} className="flex items-center gap-3">
+                        {active && (
+                          <motion.span
+                            layoutId="sidebar-active"
+                            className="absolute inset-0 rounded-md bg-gradient-violet opacity-[0.18]"
+                            transition={{ type: "spring", stiffness: 380, damping: 32 }}
+                          />
+                        )}
+                        <item.icon className="h-4 w-4 relative z-10" />
+                        {!collapsed && <span className="relative z-10 text-sm">{item.title}</span>}
+                      </Link>
+                    </SidebarMenuButton>
+                  </SidebarMenuItem>
+                );
+              })}
+            </SidebarMenu>
+          </SidebarGroupContent>
+        </SidebarGroup>
+
+        {/* ------------------------------ Chat Spaces ------------------------------ */}
+        {!collapsed && (
+          <SidebarGroup>
+            <div className="flex items-center justify-between pr-1">
+              <SidebarGroupLabel className="text-[10px] uppercase tracking-[0.18em]">
+                Chat Spaces
+              </SidebarGroupLabel>
+            </div>
+
+            <SidebarGroupContent>
+              <button
+                type="button"
+                onClick={onNewThread}
+                className={cn(
+                  "group mb-1.5 w-full flex items-center gap-2 rounded-md border border-dashed border-sidebar-border",
+                  "bg-sidebar-accent/30 hover:bg-sidebar-accent hover:border-primary/50",
+                  "px-2.5 py-1.5 text-left text-sm transition-colors",
+                )}
+              >
+                <span className="h-5 w-5 rounded-md bg-gradient-violet shadow-glow flex items-center justify-center shrink-0">
+                  <Plus className="h-3 w-3 text-primary-foreground" />
+                </span>
+                <span className="flex-1 truncate text-sm">New Thread</span>
+              </button>
+
+              <SidebarMenu>
+                {workspaceThreads.length === 0 ? (
+                  <div className="px-2.5 py-2 text-[11px] text-muted-foreground">
+                    No threads yet. Start a new one above.
+                  </div>
+                ) : (
+                  <AnimatePresence initial={false}>
+                    {workspaceThreads.map((t) => (
+                      <motion.div
+                        key={t.id}
+                        initial={{ opacity: 0, y: -4 }}
+                        animate={{ opacity: 1, y: 0 }}
+                        exit={{ opacity: 0, height: 0 }}
+                        transition={{ duration: 0.15 }}
+                      >
+                        <ThreadRow
+                          thread={t}
+                          isActive={t.id === activeThreadId}
+                          isOnChatRoute={isOnChatRoute}
+                          renaming={renamingId === t.id}
+                          onSelect={() => onSelectThread(t.id)}
+                          onRequestRename={() => setRenamingId(t.id)}
+                          onRequestDelete={() => setPendingDelete(t)}
+                          onCommitRename={(next) => onCommitRename(t.id, next)}
+                          onCancelRename={() => setRenamingId(null)}
+                        />
+                      </motion.div>
+                    ))}
+                  </AnimatePresence>
+                )}
+              </SidebarMenu>
+            </SidebarGroupContent>
+          </SidebarGroup>
+        )}
+      </SidebarContent>
+
+      <SidebarFooter className="p-3">
+        {!collapsed ? (
+          <div className="rounded-xl border border-sidebar-border bg-sidebar-accent/40 p-3">
+            <div className="flex items-center gap-2.5">
+              <div className="h-8 w-8 rounded-full bg-gradient-violet flex items-center justify-center text-xs font-semibold text-primary-foreground">
+                AK
+              </div>
+              <div className="min-w-0 flex-1">
+                <div className="text-sm font-medium truncate">Alex Karpov</div>
+                <div className="text-[11px] text-muted-foreground truncate">alex@mindvault.ai</div>
+              </div>
+            </div>
+            <div className="mt-3">
+              <div className="flex items-center justify-between text-[11px] text-muted-foreground mb-1.5">
+                <span>Storage</span>
+                <span className="tabular-nums">{storageUsedMb.toFixed(1)} / {storageQuotaMb} MB</span>
+              </div>
+              <div className="h-1.5 w-full rounded-full bg-sidebar-border overflow-hidden">
+                <motion.div
+                  initial={{ width: 0 }}
+                  animate={{ width: `${pct}%` }}
+                  transition={{ duration: 0.8, ease: "easeOut" }}
+                  className="h-full bg-gradient-violet"
+                />
+              </div>
+            </div>
+          </div>
+        ) : (
+          <div className="h-8 w-8 rounded-full bg-gradient-violet flex items-center justify-center text-xs font-semibold text-primary-foreground mx-auto">
+            AK
+          </div>
+        )}
+      </SidebarFooter>
+
+      {/* Delete confirmation — destructive, so we don't fire instantly */}
+      <AlertDialog open={pendingDelete !== null} onOpenChange={(open) => !open && setPendingDelete(null)}>
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>Delete this thread?</AlertDialogTitle>
+            <AlertDialogDescription>
+              <span className="font-medium text-foreground">{pendingDelete?.title}</span> and all of its
+              messages will be removed. Any documents you ingested into this thread will also be purged from
+              the vector store. This cannot be undone.
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel>Cancel</AlertDialogCancel>
+            <AlertDialogAction
+              onClick={confirmDelete}
+              className="bg-destructive text-destructive-foreground hover:bg-destructive/90"
+            >
+              Delete Thread
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
+    </Sidebar>
+  );
+}
