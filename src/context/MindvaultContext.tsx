@@ -1,7 +1,18 @@
-import { createContext, useContext, useState, useCallback, useMemo, ReactNode } from "react";
+import {
+  createContext,
+  useContext,
+  useState,
+  useCallback,
+  useMemo,
+  useEffect,
+  useRef,
+  ReactNode,
+} from "react";
+
+import * as api from "@/lib/api/mindvault";
 
 // ============================================================================
-// TYPES — wire these to your Python backend / WebSocket layer
+// TYPES — unchanged public shapes. Components depend on these.
 // ============================================================================
 
 export type FileKind = "pdf" | "text" | "audio" | "video";
@@ -48,11 +59,6 @@ export interface Workspace {
   emoji: string;
 }
 
-/**
- * Each chat thread carries its own isolated message history. The `id` doubles
- * as the `thread_id` payload sent to the backend so RAG retrieval can be
- * partitioned via Chroma's `where={"thread_id": ...}` metadata filter.
- */
 export interface Thread {
   id: string;
   title: string;
@@ -60,87 +66,6 @@ export interface Thread {
   messages: ChatMessage[];
   createdAt: number;
   updatedAt: number;
-}
-
-// ============================================================================
-// SEED DATA — mock content for an instantly-interactive experience
-// ============================================================================
-
-const SEED_DOCS: Document[] = [
-  {
-    id: "d1",
-    name: "Q3_Finance_Report.pdf",
-    kind: "pdf",
-    category: "Finance",
-    summary: "Revenue up 24% QoQ. EBITDA margin expanded to 31%. Key drivers: enterprise expansion and price optimization.",
-    addedAt: Date.now() - 1000 * 60 * 60 * 2,
-    size: 2_400_000,
-  },
-  {
-    id: "d2",
-    name: "Zoom_Meeting_Transcript.txt",
-    kind: "audio",
-    category: "Meeting Notes",
-    summary: "Roadmap sync with design + eng. Decisions: ship v2 ingestion pipeline, defer multi-tenant to Q1.",
-    addedAt: Date.now() - 1000 * 60 * 60 * 26,
-    size: 84_000,
-  },
-  {
-    id: "d3",
-    name: "Product_Strategy_2026.pdf",
-    kind: "pdf",
-    category: "Strategy",
-    summary: "Three-horizon plan emphasizing local-first AI, privacy guarantees, and vertical knowledge agents.",
-    addedAt: Date.now() - 1000 * 60 * 60 * 50,
-    size: 1_120_000,
-  },
-  {
-    id: "d4",
-    name: "Tax_Filing_2024.pdf",
-    kind: "pdf",
-    category: "Personal",
-    summary: "Federal + state filings. Includes itemized deductions and home-office calculations.",
-    addedAt: Date.now() - 1000 * 60 * 60 * 24 * 4,
-    size: 980_000,
-  },
-  {
-    id: "d5",
-    name: "Customer_Interview_Acme.mp3",
-    kind: "audio",
-    category: "Research",
-    summary: "Founder pain point: data scattered across Notion, Drive, Slack. Wants single source of truth.",
-    addedAt: Date.now() - 1000 * 60 * 60 * 24 * 6,
-    size: 14_300_000,
-  },
-  {
-    id: "d6",
-    name: "Engineering_RFC_Vector_Store.md",
-    kind: "text",
-    category: "Engineering",
-    summary: "Comparison of Chroma, Qdrant, and pgvector. Recommends Chroma for local-first deployments.",
-    addedAt: Date.now() - 1000 * 60 * 60 * 24 * 9,
-    size: 22_000,
-  },
-];
-
-const SEED_WORKSPACES: Workspace[] = [
-  { id: "w1", name: "Personal Brain", emoji: "🧠" },
-  { id: "w2", name: "Work Projects", emoji: "💼" },
-  { id: "w3", name: "Research Lab", emoji: "🔬" },
-];
-
-const uid = () => Math.random().toString(36).slice(2, 10);
-
-function makeThread(workspaceId: string, title = "New Conversation..."): Thread {
-  const now = Date.now();
-  return {
-    id: uid(),
-    title,
-    workspaceId,
-    messages: [],
-    createdAt: now,
-    updatedAt: now,
-  };
 }
 
 // ============================================================================
@@ -155,18 +80,19 @@ interface MindvaultState {
   documents: Document[];
   uploads: UploadItem[];
   enqueueFiles: (files: File[]) => void;
+  deleteDocument: (id: string) => void;
 
   // Thread management
-  threads: Thread[];                              // all threads across workspaces
-  workspaceThreads: Thread[];                     // threads scoped to active workspace (sorted recent-first)
+  threads: Thread[];
+  workspaceThreads: Thread[];
   activeThread: Thread | null;
   activeThreadId: string | null;
   setActiveThread: (id: string) => void;
-  createThread: (title?: string) => Thread;       // creates in active workspace, activates it
+  createThread: (title?: string) => void;
   renameThread: (id: string, title: string) => void;
   deleteThread: (id: string) => void;
 
-  // Active-thread surface — ChatView reads these without knowing about threads
+  // Active-thread surface — ChatView reads these
   messages: ChatMessage[];
   sendMessage: (text: string) => Promise<void>;
   clearChat: () => void;
@@ -174,6 +100,9 @@ interface MindvaultState {
 
   storageUsedMb: number;
   storageQuotaMb: number;
+
+  // Connection state (new — used by the optional error banner; safe to ignore)
+  backendError: string | null;
 }
 
 const MindvaultContext = createContext<MindvaultState | null>(null);
@@ -184,41 +113,157 @@ export function useMindvault() {
   return ctx;
 }
 
+const uid = () => Math.random().toString(36).slice(2, 10);
+
 function kindFromName(name: string): FileKind {
   const ext = name.toLowerCase().split(".").pop() ?? "";
   if (["mp3", "wav", "m4a"].includes(ext)) return "audio";
-  if (["mp4", "mov", "webm"].includes(ext)) return "video";
-  if (["pdf"].includes(ext)) return "pdf";
+  if (["mp4", "mov", "mkv", "avi"].includes(ext)) return "video";
+  if (ext === "pdf") return "pdf";
   return "text";
 }
 
-function categoryFor(name: string): string {
-  const n = name.toLowerCase();
-  if (n.includes("finance") || n.includes("tax")) return "Finance";
-  if (n.includes("meeting") || n.includes("zoom") || n.includes("call")) return "Meeting Notes";
-  if (n.includes("strategy") || n.includes("plan")) return "Strategy";
-  if (n.includes("rfc") || n.includes("eng")) return "Engineering";
-  if (n.includes("interview") || n.includes("research")) return "Research";
-  return "General";
+// Map a backend upload status to the frontend's UploadStatus vocabulary.
+function toUploadStatus(s: string): UploadStatus {
+  if (s === "ready") return "success";
+  if (s === "transcribing" || s === "vectorizing" || s === "queued" || s === "error") return s;
+  return "queued";
 }
 
+function statusProgress(s: UploadStatus): number {
+  switch (s) {
+    case "queued": return 10;
+    case "transcribing": return 45;
+    case "vectorizing": return 75;
+    case "success": return 100;
+    case "error": return 100;
+  }
+}
+
+const PLACEHOLDER_WORKSPACE: Workspace = { id: "", name: "Loading…", emoji: "🧠" };
+
 export function MindvaultProvider({ children }: { children: ReactNode }) {
-  const [workspaces] = useState<Workspace[]>(SEED_WORKSPACES);
-  const [activeWorkspace, setActiveWorkspace] = useState<Workspace>(SEED_WORKSPACES[0]);
-  const [documents, setDocuments] = useState<Document[]>(SEED_DOCS);
+  const [workspaces, setWorkspaces] = useState<Workspace[]>([]);
+  const [activeWorkspaceId, setActiveWorkspaceId] = useState<string | null>(null);
+  const [documents, setDocuments] = useState<Document[]>([]);
   const [uploads, setUploads] = useState<UploadItem[]>([]);
+  const [threads, setThreads] = useState<Thread[]>([]);
+  const [activeThreadId, setActiveThreadId] = useState<string | null>(null);
   const [isStreaming, setIsStreaming] = useState(false);
+  const [backendError, setBackendError] = useState<string | null>(null);
 
-  // Seed one empty thread per workspace so the chat view never opens to a
-  // "no thread selected" state on first run.
-  const [threads, setThreads] = useState<Thread[]>(() =>
-    SEED_WORKSPACES.map((w) => makeThread(w.id, "New Conversation...")),
-  );
-  const [activeThreadId, setActiveThreadId] = useState<string | null>(
-    () => threads[0]?.id ?? null,
-  );
+  const activeWorkspace =
+    workspaces.find((w) => w.id === activeWorkspaceId) ?? workspaces[0] ?? PLACEHOLDER_WORKSPACE;
 
-  // -------- Thread management ---------------------------------------------
+  // Guard so we only auto-create a default thread once per empty workspace.
+  const autoCreatingFor = useRef<Set<string>>(new Set());
+
+  // -------- Initial load: workspaces -----------------------------------------
+  useEffect(() => {
+    let cancelled = false;
+    (async () => {
+      try {
+        const ws = await api.listWorkspaces();
+        if (cancelled) return;
+        setBackendError(null);
+        setWorkspaces(ws.map((w) => ({ id: w.id, name: w.name, emoji: w.emoji })));
+        setActiveWorkspaceId((cur) => cur ?? ws[0]?.id ?? null);
+      } catch (e) {
+        if (!cancelled) setBackendError(messageOf(e));
+      }
+    })();
+    return () => { cancelled = true; };
+  }, []);
+
+  // -------- When active workspace changes: load its threads + documents ------
+  useEffect(() => {
+    if (!activeWorkspaceId) return;
+    let cancelled = false;
+    (async () => {
+      try {
+        const [apiThreads, apiDocs] = await Promise.all([
+          api.listThreads(activeWorkspaceId),
+          api.listDocuments(activeWorkspaceId),
+        ]);
+        if (cancelled) return;
+        setBackendError(null);
+
+        setDocuments(
+          apiDocs.map((d) => ({
+            id: d.id,
+            name: d.name,
+            kind: d.kind,
+            category: d.category,
+            summary: d.summary,
+            addedAt: d.addedAt,
+            size: d.size,
+          })),
+        );
+
+        // Merge thread metadata into state, preserving any already-loaded messages.
+        setThreads((prev) => {
+          const byId = new Map(prev.map((t) => [t.id, t]));
+          const merged = apiThreads.map((t) => ({
+            id: t.id,
+            title: t.title,
+            workspaceId: t.workspaceId,
+            messages: byId.get(t.id)?.messages ?? [],
+            createdAt: t.createdAt,
+            updatedAt: t.updatedAt,
+          }));
+          // Keep threads from other workspaces too (so switching back is instant).
+          const others = prev.filter((t) => t.workspaceId !== activeWorkspaceId);
+          return [...merged, ...others];
+        });
+
+        if (apiThreads.length === 0) {
+          // Auto-create a default thread so chat is immediately usable.
+          if (!autoCreatingFor.current.has(activeWorkspaceId)) {
+            autoCreatingFor.current.add(activeWorkspaceId);
+            const t = await api.createThread(activeWorkspaceId);
+            if (cancelled) return;
+            setThreads((prev) => [toThread(t), ...prev]);
+            setActiveThreadId(t.id);
+          }
+        } else {
+          // Activate the most recent thread in this workspace if none active here.
+          setActiveThreadId((cur) => {
+            const curInWs = apiThreads.some((t) => t.id === cur);
+            return curInWs ? cur : apiThreads[0].id;
+          });
+        }
+      } catch (e) {
+        if (!cancelled) setBackendError(messageOf(e));
+      }
+    })();
+    return () => { cancelled = true; };
+  }, [activeWorkspaceId]);
+
+  // -------- Lazy-load messages when a thread becomes active ------------------
+  useEffect(() => {
+    if (!activeThreadId) return;
+    const t = threads.find((x) => x.id === activeThreadId);
+    if (!t || t.messages.length > 0) return; // already have them (or none yet)
+    let cancelled = false;
+    (async () => {
+      try {
+        const msgs = await api.listMessages(activeThreadId);
+        if (cancelled || msgs.length === 0) return;
+        setThreads((prev) =>
+          prev.map((x) =>
+            x.id === activeThreadId
+              ? { ...x, messages: msgs.map(toChatMessage) }
+              : x,
+          ),
+        );
+      } catch {
+        /* leave empty on failure */
+      }
+    })();
+    return () => { cancelled = true; };
+  }, [activeThreadId, threads]);
+
+  // -------- Derived ----------------------------------------------------------
   const workspaceThreads = useMemo(
     () =>
       threads
@@ -232,234 +277,225 @@ export function MindvaultProvider({ children }: { children: ReactNode }) {
     [threads, activeThreadId],
   );
 
-  // Switching workspace must also switch the active thread to one belonging
-  // to that workspace; otherwise the chat view would render a thread the
-  // sidebar can't even see.
-  const handleSetActiveWorkspace = useCallback(
-    (w: Workspace) => {
-      setActiveWorkspace(w);
-      setActiveThreadId((current) => {
-        const currentThread = threads.find((t) => t.id === current);
-        if (currentThread && currentThread.workspaceId === w.id) return current;
-        const firstInWorkspace = threads.find((t) => t.workspaceId === w.id);
-        return firstInWorkspace?.id ?? null;
-      });
-    },
-    [threads],
-  );
+  // -------- Workspace switching ----------------------------------------------
+  const handleSetActiveWorkspace = useCallback((w: Workspace) => {
+    setActiveWorkspaceId(w.id);
+    setActiveThreadId(null); // the workspace effect will pick/create a thread
+  }, []);
 
+  // -------- Thread management (async internals, void-returning API) ----------
   const createThread = useCallback(
-    (title = "New Conversation...") => {
-      const t = makeThread(activeWorkspace.id, title);
-      setThreads((prev) => [t, ...prev]);
-      setActiveThreadId(t.id);
-      return t;
+    (title?: string) => {
+      const wsId = activeWorkspaceId;
+      if (!wsId) return;
+      (async () => {
+        try {
+          const t = await api.createThread(wsId, title);
+          setThreads((prev) => [toThread(t), ...prev]);
+          setActiveThreadId(t.id);
+        } catch (e) {
+          setBackendError(messageOf(e));
+        }
+      })();
     },
-    [activeWorkspace.id],
+    [activeWorkspaceId],
   );
 
   const renameThread = useCallback((id: string, title: string) => {
     const trimmed = title.trim();
     if (!trimmed) return;
+    // Optimistic update, then persist.
     setThreads((prev) =>
-      prev.map((t) => (t.id === id ? { ...t, title: trimmed, updatedAt: Date.now() } : t)),
+      prev.map((t) => (t.id === id ? { ...t, title: trimmed } : t)),
     );
+    api.renameThread(id, trimmed).catch((e) => setBackendError(messageOf(e)));
   }, []);
 
   const deleteThread = useCallback(
     (id: string) => {
+      // Optimistic removal; pick a fallback active thread.
       setThreads((prev) => {
         const remaining = prev.filter((t) => t.id !== id);
-
-        // If we just deleted the active thread, fall back to the most
-        // recent remaining thread in the same workspace. If there are
-        // none, create a fresh empty one so the UI never enters a
-        // "nothing selected" dead end.
         if (id === activeThreadId) {
           const fallback = remaining
             .filter((t) => t.workspaceId === activeWorkspace.id)
             .sort((a, b) => b.updatedAt - a.updatedAt)[0];
-
-          if (fallback) {
-            setActiveThreadId(fallback.id);
-            return remaining;
-          }
-          const fresh = makeThread(activeWorkspace.id);
-          setActiveThreadId(fresh.id);
-          return [fresh, ...remaining];
+          setActiveThreadId(fallback ? fallback.id : null);
         }
         return remaining;
       });
+      api.deleteThread(id)
+        .then(() => {
+          // If the workspace is now empty, the effect won't re-run (workspace
+          // id didn't change), so auto-create here if needed.
+          setThreads((prev) => {
+            const stillHas = prev.some((t) => t.workspaceId === activeWorkspace.id);
+            if (!stillHas && activeWorkspace.id) {
+              autoCreatingFor.current.delete(activeWorkspace.id);
+              createThread();
+            }
+            return prev;
+          });
+        })
+        .catch((e) => setBackendError(messageOf(e)));
     },
-    [activeThreadId, activeWorkspace.id],
+    [activeThreadId, activeWorkspace.id, createThread],
   );
 
   const setActiveThread = useCallback((id: string) => setActiveThreadId(id), []);
 
-  // -------- Mock ingestion pipeline -----------------------------------------
-  // TODO(backend): POST files to /api/upload with `thread_id: activeThreadId`
-  // so embeddings are tagged for per-thread RAG retrieval. Stream status via
-  // SSE/WebSocket.
-  const enqueueFiles = useCallback((files: File[]) => {
-    const items: UploadItem[] = files.map((f) => ({
-      id: uid(),
-      name: f.name,
-      size: f.size,
-      kind: kindFromName(f.name),
-      status: "queued",
-      progress: 0,
-    }));
-    setUploads((prev) => [...items, ...prev]);
+  // -------- Upload pipeline: real upload + status polling --------------------
+  const enqueueFiles = useCallback(
+    (files: File[]) => {
+      const wsId = activeWorkspaceId;
+      if (!wsId) return;
 
-    items.forEach((item) => {
-      const isAV = item.kind === "audio" || item.kind === "video";
-      const stages: { status: UploadStatus; duration: number }[] = isAV
-        ? [
-            { status: "transcribing", duration: 2200 },
-            { status: "vectorizing", duration: 1600 },
-            { status: "success", duration: 0 },
-          ]
-        : [
-            { status: "vectorizing", duration: 1800 },
-            { status: "success", duration: 0 },
-          ];
+      files.forEach((file) => {
+        const tempId = uid();
+        const kind = kindFromName(file.name);
+        setUploads((prev) => [
+          { id: tempId, name: file.name, size: file.size, kind, status: "queued", progress: statusProgress("queued") },
+          ...prev,
+        ]);
 
-      let elapsed = 0;
-      stages.forEach((stage, idx) => {
-        setTimeout(() => {
-          setUploads((prev) =>
-            prev.map((u) => (u.id === item.id ? { ...u, status: stage.status, progress: ((idx + 1) / stages.length) * 100 } : u)),
-          );
-          if (stage.status === "success") {
-            setDocuments((prev) => [
-              {
-                id: uid(),
-                name: item.name,
-                kind: item.kind,
-                category: categoryFor(item.name),
-                summary: "Just ingested — summary generating in background.",
-                addedAt: Date.now(),
-                size: item.size,
-              },
-              ...prev,
-            ]);
-            // Auto-clear successful uploads after a short delay
+        (async () => {
+          try {
+            const doc = await api.uploadDocument(wsId, file);
+            // Swap the temp id for the real document id.
+            setUploads((prev) =>
+              prev.map((u) =>
+                u.id === tempId
+                  ? { ...u, id: doc.id, status: toUploadStatus(doc.status), progress: statusProgress(toUploadStatus(doc.status)) }
+                  : u,
+              ),
+            );
+            await pollUntilDone(doc.id, (status) => {
+              const us = toUploadStatus(status);
+              setUploads((prev) =>
+                prev.map((u) => (u.id === doc.id ? { ...u, status: us, progress: statusProgress(us) } : u)),
+              );
+            });
+
+            // Done — refresh the document list for this workspace, then clear the row.
+            const fresh = await api.listDocuments(wsId);
+            setDocuments(
+              fresh.map((d) => ({
+                id: d.id, name: d.name, kind: d.kind, category: d.category,
+                summary: d.summary, addedAt: d.addedAt, size: d.size,
+              })),
+            );
             setTimeout(() => {
-              setUploads((prev) => prev.filter((u) => u.id !== item.id));
+              setUploads((prev) => prev.filter((u) => u.id !== doc.id));
             }, 2500);
+          } catch (e) {
+            setUploads((prev) =>
+              prev.map((u) => (u.id === tempId ? { ...u, status: "error", progress: 100 } : u)),
+            );
+            setBackendError(messageOf(e));
           }
-        }, elapsed);
-        elapsed += stage.duration;
+        })();
       });
-    });
+    },
+    [activeWorkspaceId],
+  );
+
+  // -------- Delete a document (removes its chunks from LanceDB too) ----------
+  const deleteDocument = useCallback((id: string) => {
+    // Optimistic removal from the list.
+    setDocuments((prev) => prev.filter((d) => d.id !== id));
+    api.deleteDocument(id).catch((e) => setBackendError(messageOf(e)));
   }, []);
 
-  // -------- Mock streaming chat ---------------------------------------------
-  // TODO(backend): POST { thread_id: activeThreadId, message } to /api/chat.
-  // Stream SSE events `sources` / `token` / `done` and append into the
-  // matching thread's `messages` array.
+  // -------- Chat: real SSE stream --------------------------------------------
   const sendMessage = useCallback(
     async (text: string) => {
       const threadId = activeThreadId;
       if (!threadId) return;
 
       const userMsg: ChatMessage = {
-        id: uid(),
-        role: "user",
-        content: text,
-        createdAt: Date.now(),
+        id: uid(), role: "user", content: text, createdAt: Date.now(),
       };
-
-      // Pick 2-3 random docs as mock sources
-      const pool = documents.slice(0, Math.min(documents.length, 6));
-      const sources: SourceRef[] = pool
-        .sort(() => Math.random() - 0.5)
-        .slice(0, Math.min(3, pool.length))
-        .map((d) => ({ id: d.id, name: d.name, kind: d.kind }));
-
       const assistantId = uid();
-      const fullReply =
-        documents.length === 0
-          ? "I don't have any documents yet in your knowledge base. Drop a few PDFs, transcripts, or notes into the ingestion vault and I'll be able to ground my answers in them."
-          : `Based on the sources I retrieved, here's what stands out:\n\n• ${pool[0]?.summary ?? "Insights pending."}\n\n• ${pool[1]?.summary ?? ""}\n\nIf you'd like, I can dive deeper into any of these threads or cross-reference them against your meeting notes.`;
-      const thinking = `1. Parsing query → identified intent: ${text.slice(0, 60)}...\n2. Retrieving top-k chunks from Chroma (k=4, where thread_id="${threadId}")\n3. Re-ranking by semantic similarity\n4. Ranked sources: ${sources.map((s) => s.name).join(", ")}\n5. Synthesizing grounded response with citations`;
-
       const assistantMsg: ChatMessage = {
-        id: assistantId,
-        role: "assistant",
-        content: "",
-        thinking,
-        sources: documents.length === 0 ? [] : sources,
-        streaming: true,
-        createdAt: Date.now(),
+        id: assistantId, role: "assistant", content: "", thinking: "",
+        sources: [], streaming: true, createdAt: Date.now(),
       };
 
-      // Helper: mutate only the thread we're streaming into. Captured by ID
-      // so the closure is stable even if the user switches threads mid-stream.
-      const patchThread = (mut: (t: Thread) => Thread) =>
+      const patch = (mut: (t: Thread) => Thread) =>
         setThreads((prev) => prev.map((t) => (t.id === threadId ? mut(t) : t)));
 
-      // Auto-title from the first user message — only if the user hasn't
-      // renamed it already.
-      patchThread((t) => {
+      // Auto-title from first user message if still default.
+      patch((t) => {
         const isDefault = t.title === "New Conversation..." && t.messages.length === 0;
-        const nextTitle = isDefault ? text.slice(0, 48).trim() || t.title : t.title;
         return {
           ...t,
-          title: nextTitle,
+          title: isDefault ? text.slice(0, 48).trim() || t.title : t.title,
           messages: [...t.messages, userMsg, assistantMsg],
           updatedAt: Date.now(),
         };
       });
       setIsStreaming(true);
 
-      // Token-by-token stream simulation
-      const tokens = fullReply.split(/(\s+)/);
-      let i = 0;
-      await new Promise<void>((resolve) => {
-        const tick = () => {
-          i += 1;
-          patchThread((t) => ({
-            ...t,
-            messages: t.messages.map((m) =>
-              m.id === assistantId ? { ...m, content: tokens.slice(0, i).join("") } : m,
-            ),
-          }));
-          if (i < tokens.length) {
-            setTimeout(tick, 18 + Math.random() * 30);
-          } else {
-            patchThread((t) => ({
+      try {
+        for await (const evt of api.streamChat(threadId, text)) {
+          if (evt.type === "sources") {
+            const sources: SourceRef[] = evt.sources.map((s) => ({ id: s.id, name: s.name, kind: s.kind }));
+            patch((t) => ({
               ...t,
-              updatedAt: Date.now(),
+              messages: t.messages.map((m) => (m.id === assistantId ? { ...m, sources } : m)),
+            }));
+          } else if (evt.type === "delta" && evt.phase === "thinking") {
+            patch((t) => ({
+              ...t,
               messages: t.messages.map((m) =>
-                m.id === assistantId ? { ...m, streaming: false } : m,
+                m.id === assistantId ? { ...m, thinking: (m.thinking ?? "") + evt.text } : m,
               ),
             }));
-            setIsStreaming(false);
-            resolve();
+          } else if (evt.type === "delta" && evt.phase === "answer") {
+            patch((t) => ({
+              ...t,
+              messages: t.messages.map((m) =>
+                m.id === assistantId ? { ...m, content: m.content + evt.text } : m,
+              ),
+            }));
+          } else if (evt.type === "error") {
+            patch((t) => ({
+              ...t,
+              messages: t.messages.map((m) =>
+                m.id === assistantId
+                  ? { ...m, content: m.content || `⚠️ ${evt.error}`, streaming: false }
+                  : m,
+              ),
+            }));
+            setBackendError(evt.error);
           }
-        };
-        setTimeout(tick, 400);
-      });
+        }
+      } catch (e) {
+        setBackendError(messageOf(e));
+      } finally {
+        patch((t) => ({
+          ...t,
+          updatedAt: Date.now(),
+          messages: t.messages.map((m) => (m.id === assistantId ? { ...m, streaming: false } : m)),
+        }));
+        setIsStreaming(false);
+      }
     },
-    [activeThreadId, documents],
+    [activeThreadId],
   );
 
   const clearChat = useCallback(() => {
     if (!activeThreadId) return;
     setThreads((prev) =>
-      prev.map((t) =>
-        t.id === activeThreadId ? { ...t, messages: [], updatedAt: Date.now() } : t,
-      ),
+      prev.map((t) => (t.id === activeThreadId ? { ...t, messages: [] } : t)),
     );
   }, [activeThreadId]);
 
-  // Derived: the active thread's messages. ChatView keeps using `messages`
-  // and stays oblivious to thread plumbing.
   const messages = activeThread?.messages ?? [];
 
+  // Storage: real bytes from loaded documents (best-effort; per active workspace).
   const storageUsedMb = documents.reduce((s, d) => s + d.size, 0) / 1_000_000;
-  const storageQuotaMb = 1024; // 1 GB mock
+  const storageQuotaMb = 1024;
 
   return (
     <MindvaultContext.Provider
@@ -470,6 +506,7 @@ export function MindvaultProvider({ children }: { children: ReactNode }) {
         documents,
         uploads,
         enqueueFiles,
+        deleteDocument,
         threads,
         workspaceThreads,
         activeThread,
@@ -484,9 +521,59 @@ export function MindvaultProvider({ children }: { children: ReactNode }) {
         isStreaming,
         storageUsedMb,
         storageQuotaMb,
+        backendError,
       }}
     >
       {children}
     </MindvaultContext.Provider>
   );
+}
+
+// ============================================================================
+// Helpers
+// ============================================================================
+
+function toThread(t: api.ApiThread): Thread {
+  return {
+    id: t.id,
+    title: t.title,
+    workspaceId: t.workspaceId,
+    messages: [],
+    createdAt: t.createdAt,
+    updatedAt: t.updatedAt,
+  };
+}
+
+function toChatMessage(m: api.ApiMessage): ChatMessage {
+  return {
+    id: m.id,
+    role: m.role,
+    content: m.content,
+    sources: m.sources?.map((s) => ({ id: s.id, name: s.name, kind: s.kind })),
+    createdAt: m.createdAt,
+  };
+}
+
+function messageOf(e: unknown): string {
+  return e instanceof Error ? e.message : String(e);
+}
+
+// Poll a document's status until it reaches a terminal state.
+async function pollUntilDone(
+  documentId: string,
+  onStatus: (status: string) => void,
+  { intervalMs = 800, maxTries = 150 }: { intervalMs?: number; maxTries?: number } = {},
+): Promise<void> {
+  for (let i = 0; i < maxTries; i++) {
+    let status: string;
+    try {
+      const s = await api.getDocumentStatus(documentId);
+      status = s.status;
+    } catch {
+      status = "error";
+    }
+    onStatus(status);
+    if (status === "ready" || status === "error") return;
+    await new Promise((r) => setTimeout(r, intervalMs));
+  }
 }
