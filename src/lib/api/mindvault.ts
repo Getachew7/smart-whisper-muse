@@ -264,10 +264,11 @@ export const listDocuments = async (workspaceId: string): Promise<ApiDocument[]>
 
 export const getDocumentStatus = async (
   documentId: string,
-): Promise<{ id: string; status: string; chunkCount: number }> => {
-  const r = await http<{ id: string; status: string; chunk_count: number }>(
-    `/api/documents/${documentId}/status`,
-  );
+): Promise<{ id: string; status: string; chunkCount: number } | { notFound: true }> => {
+  const res = await fetch(`${API_URL}/api/documents/${documentId}/status`);
+  if (res.status === 404) return { notFound: true };
+  if (!res.ok) throw new Error(`${res.status} ${res.statusText}`);
+  const r = (await res.json()) as { id: string; status: string; chunk_count: number };
   return { id: r.id, status: r.status, chunkCount: r.chunk_count };
 };
 

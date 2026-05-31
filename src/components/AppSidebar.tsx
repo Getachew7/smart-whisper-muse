@@ -135,7 +135,7 @@ function ThreadRow({
         {showActiveGlow && (
           <motion.span
             layoutId="sidebar-thread-active"
-            className="absolute inset-0 rounded-md bg-gradient-violet opacity-[0.18] pointer-events-none"
+            className="absolute inset-0 rounded-md bg-foreground/[0.07] pointer-events-none"
             transition={{ type: "spring", stiffness: 380, damping: 32 }}
           />
         )}
@@ -217,6 +217,8 @@ export function AppSidebar() {
     workspaces,
     activeWorkspace,
     setActiveWorkspace,
+    createWorkspace,
+    deleteWorkspace,
     workspaceThreads,
     activeThreadId,
     setActiveThread,
@@ -226,6 +228,11 @@ export function AppSidebar() {
     storageUsedMb,
     storageQuotaMb,
   } = useMindvault();
+
+  // Workspace create/delete dialog state
+  const [showNewWorkspace, setShowNewWorkspace] = useState(false);
+  const [newWorkspaceName, setNewWorkspaceName] = useState("");
+  const [workspacePendingDelete, setWorkspacePendingDelete] = useState<string | null>(null);
 
   const pct = Math.min(100, (storageUsedMb / storageQuotaMb) * 100);
   const isOnChatRoute = pathname === "/";
@@ -261,7 +268,7 @@ export function AppSidebar() {
     <Sidebar collapsible="icon" className="border-r border-sidebar-border">
       <SidebarHeader className="p-3">
         <div className="flex items-center gap-2 px-1 py-1">
-          <div className="h-8 w-8 rounded-lg bg-gradient-violet shadow-glow flex items-center justify-center">
+          <div className="h-8 w-8 rounded-lg bg-gradient-violet flex items-center justify-center">
             <Sparkles className="h-4 w-4 text-primary-foreground" />
           </div>
           {!collapsed && (
@@ -287,10 +294,27 @@ export function AppSidebar() {
               {workspaces.map((w) => (
                 <DropdownMenuItem key={w.id} onClick={() => setActiveWorkspace(w)} className="gap-2">
                   <span>{w.emoji}</span>
-                  <span className="flex-1">{w.name}</span>
+                  <span className="flex-1 truncate">{w.name}</span>
                   {w.id === activeWorkspace.id && <Check className="h-3.5 w-3.5" />}
                 </DropdownMenuItem>
               ))}
+              <DropdownMenuSeparator />
+              <DropdownMenuItem
+                onClick={() => { setNewWorkspaceName(""); setShowNewWorkspace(true); }}
+                className="gap-2 text-sm"
+              >
+                <Plus className="h-3.5 w-3.5" />
+                <span>New workspace</span>
+              </DropdownMenuItem>
+              {workspaces.length > 1 && (
+                <DropdownMenuItem
+                  onClick={() => setWorkspacePendingDelete(activeWorkspace.id)}
+                  className="gap-2 text-sm text-destructive focus:text-destructive"
+                >
+                  <Trash2 className="h-3.5 w-3.5" />
+                  <span>Delete “{activeWorkspace.name}”</span>
+                </DropdownMenuItem>
+              )}
             </DropdownMenuContent>
           </DropdownMenu>
         )}
@@ -311,7 +335,7 @@ export function AppSidebar() {
                         {active && (
                           <motion.span
                             layoutId="sidebar-active"
-                            className="absolute inset-0 rounded-md bg-gradient-violet opacity-[0.18]"
+                            className="absolute inset-0 rounded-md bg-foreground/[0.07]"
                             transition={{ type: "spring", stiffness: 380, damping: 32 }}
                           />
                         )}
@@ -345,11 +369,13 @@ export function AppSidebar() {
                   "px-2.5 py-1.5 text-left text-sm transition-colors",
                 )}
               >
-                <span className="h-5 w-5 rounded-md bg-gradient-violet shadow-glow flex items-center justify-center shrink-0">
+                <span className="h-5 w-5 rounded-md bg-surface-hover border border-border flex items-center justify-center shrink-0">
                   <Plus className="h-3 w-3 text-primary-foreground" />
                 </span>
                 <span className="flex-1 truncate text-sm">New Thread</span>
               </button>
+
+              <div className="h-px bg-sidebar-border/60 mx-1 my-2" />
 
               <SidebarMenu>
                 {workspaceThreads.length === 0 ? (
@@ -391,7 +417,7 @@ export function AppSidebar() {
         {!collapsed ? (
           <div className="rounded-xl border border-sidebar-border bg-sidebar-accent/40 p-3">
             <div className="flex items-center gap-2.5">
-              <div className="h-8 w-8 rounded-full bg-gradient-violet flex items-center justify-center text-xs font-semibold text-primary-foreground">
+              <div className="h-8 w-8 rounded-full bg-surface-hover border border-border flex items-center justify-center text-xs font-semibold text-foreground">
                 AK
               </div>
               <div className="min-w-0 flex-1">
@@ -409,13 +435,13 @@ export function AppSidebar() {
                   initial={{ width: 0 }}
                   animate={{ width: `${pct}%` }}
                   transition={{ duration: 0.8, ease: "easeOut" }}
-                  className="h-full bg-gradient-violet"
+                  className="h-full bg-muted-foreground/50"
                 />
               </div>
             </div>
           </div>
         ) : (
-          <div className="h-8 w-8 rounded-full bg-gradient-violet flex items-center justify-center text-xs font-semibold text-primary-foreground mx-auto">
+          <div className="h-8 w-8 rounded-full bg-surface-hover border border-border flex items-center justify-center text-xs font-semibold text-foreground mx-auto">
             AK
           </div>
         )}
@@ -439,6 +465,71 @@ export function AppSidebar() {
               className="bg-destructive text-destructive-foreground hover:bg-destructive/90"
             >
               Delete Thread
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
+
+      {/* New workspace */}
+      <AlertDialog open={showNewWorkspace} onOpenChange={setShowNewWorkspace}>
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>New workspace</AlertDialogTitle>
+            <AlertDialogDescription>
+              A workspace keeps its own documents and conversations, separate from the others.
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <input
+            autoFocus
+            value={newWorkspaceName}
+            onChange={(e) => setNewWorkspaceName(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === "Enter" && newWorkspaceName.trim()) {
+                createWorkspace(newWorkspaceName);
+                setShowNewWorkspace(false);
+              }
+            }}
+            placeholder="e.g. Work Notes, Research, Personal"
+            className="mt-1 w-full rounded-lg border border-border bg-surface px-3 py-2 text-sm outline-none focus:border-primary/50"
+          />
+          <AlertDialogFooter>
+            <AlertDialogCancel>Cancel</AlertDialogCancel>
+            <AlertDialogAction
+              onClick={() => {
+                createWorkspace(newWorkspaceName);
+                setShowNewWorkspace(false);
+              }}
+              disabled={!newWorkspaceName.trim()}
+            >
+              Create
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
+
+      {/* Delete workspace */}
+      <AlertDialog
+        open={workspacePendingDelete !== null}
+        onOpenChange={(open) => !open && setWorkspacePendingDelete(null)}
+      >
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>Delete this workspace?</AlertDialogTitle>
+            <AlertDialogDescription>
+              All of this workspace's conversations and documents — including their embedded chunks in the
+              vector store — will be permanently removed. This cannot be undone.
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel>Cancel</AlertDialogCancel>
+            <AlertDialogAction
+              onClick={() => {
+                if (workspacePendingDelete) deleteWorkspace(workspacePendingDelete);
+                setWorkspacePendingDelete(null);
+              }}
+              className="bg-destructive text-destructive-foreground hover:bg-destructive/90"
+            >
+              Delete Workspace
             </AlertDialogAction>
           </AlertDialogFooter>
         </AlertDialogContent>

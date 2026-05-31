@@ -1,9 +1,10 @@
 import { createFileRoute } from "@tanstack/react-router";
 import { useState } from "react";
+import { useDropzone } from "react-dropzone";
 import { motion, AnimatePresence } from "framer-motion";
-import { FileText, FileAudio, FileVideo, Trash2, Loader2 } from "lucide-react";
-import { UploadVault } from "@/components/UploadVault";
+import { FileText, FileAudio, FileVideo, Trash2, Loader2, UploadCloud } from "lucide-react";
 import { useMindvault, Document, FileKind } from "@/context/MindvaultContext";
+import { cn } from "@/lib/utils";
 import {
   AlertDialog,
   AlertDialogAction,
@@ -73,7 +74,23 @@ function DocRow({ doc, onDelete }: { doc: Document; onDelete: () => void }) {
 }
 
 function VaultPage() {
-  const { documents, deleteDocument } = useMindvault();
+  const { documents, deleteDocument, enqueueFiles } = useMindvault();
+  const { getRootProps, getInputProps, isDragActive } = useDropzone({
+    onDrop: (files) => enqueueFiles(files),
+    accept: {
+      "application/pdf": [".pdf"],
+      "application/vnd.openxmlformats-officedocument.wordprocessingml.document": [".docx"],
+      "application/vnd.openxmlformats-officedocument.presentationml.presentation": [".pptx"],
+      "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet": [".xlsx"],
+      "text/csv": [".csv"],
+      "application/json": [".json"],
+      "application/rtf": [".rtf"],
+      "text/plain": [".txt", ".md"],
+      "image/*": [".png", ".jpg", ".jpeg", ".webp", ".gif"],
+      "audio/*": [".mp3", ".wav", ".m4a"],
+      "video/*": [".mp4", ".mov"],
+    },
+  });
   const [pendingDelete, setPendingDelete] = useState<Document | null>(null);
 
   return (
@@ -84,8 +101,17 @@ function VaultPage() {
           Files are transcribed, chunked, embedded, then their originals are unlinked from disk for maximum privacy.
         </p>
 
-        <div className="mt-8">
-          <UploadVault />
+        <div
+          {...getRootProps()}
+          className={cn(
+            "mt-8 rounded-2xl border border-dashed border-border bg-surface/40 px-6 py-8 text-center cursor-pointer transition-all",
+            isDragActive && "border-foreground/40 bg-accent/30",
+          )}
+        >
+          <input {...getInputProps()} />
+          <UploadCloud className="mx-auto h-7 w-7 text-muted-foreground mb-2" />
+          <div className="text-sm font-medium">{isDragActive ? "Drop to ingest" : "Drop files or click to browse"}</div>
+          <div className="mt-1 text-[11px] text-muted-foreground">PDF · DOCX · PPTX · XLSX · IMG · TXT · MD · MP3 · MP4</div>
         </div>
 
         <div className="mt-10">

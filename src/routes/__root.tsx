@@ -1,4 +1,5 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { useState } from "react";
 import {
   Outlet,
   Link,
@@ -12,8 +13,20 @@ import appCss from "../styles.css?url";
 import { SidebarProvider, SidebarTrigger } from "@/components/ui/sidebar";
 import { AppSidebar } from "@/components/AppSidebar";
 import { UploadVault } from "@/components/UploadVault";
-import { MindvaultProvider } from "@/context/MindvaultContext";
+import { MindvaultProvider, useMindvault } from "@/context/MindvaultContext";
 import { TooltipProvider } from "@/components/ui/tooltip";
+import { cn } from "@/lib/utils";
+
+/** Shows the active workspace in the top header (real context, not a placeholder). */
+function WorkspaceBadge() {
+  const { activeWorkspace } = useMindvault();
+  return (
+    <span className="flex items-center gap-1.5 min-w-0 text-xs">
+      <span className="text-sm leading-none">{activeWorkspace.emoji}</span>
+      <span className="font-medium truncate text-foreground/90">{activeWorkspace.name}</span>
+    </span>
+  );
+}
 
 function NotFoundComponent() {
   return (
@@ -97,19 +110,20 @@ function RootShell({ children }: { children: React.ReactNode }) {
 
 function RootComponent() {
   const { queryClient } = Route.useRouteContext();
+  const [railCollapsed, setRailCollapsed] = useState(true); // default collapsed
   return (
     <QueryClientProvider client={queryClient}>
       <TooltipProvider delayDuration={150}>
         <MindvaultProvider>
           <SidebarProvider>
-            <div className="min-h-screen flex w-full bg-background">
+            <div className="h-screen overflow-hidden flex w-full bg-background">
               <AppSidebar />
 
-              <div className="flex-1 flex flex-col min-w-0">
-                <header className="h-12 flex items-center justify-between border-b border-border px-3 glass sticky top-0 z-20">
-                  <div className="flex items-center gap-2">
+              <div className="flex-1 flex flex-col min-w-0 h-screen">
+                <header className="h-12 shrink-0 flex items-center justify-between border-b border-border/70 px-3 glass z-20">
+                  <div className="flex items-center gap-2 min-w-0">
                     <SidebarTrigger className="h-8 w-8" />
-                    <span className="text-xs text-muted-foreground tracking-wide">workspace</span>
+                    <WorkspaceBadge />
                   </div>
                   <div className="flex items-center gap-2 text-[11px] text-muted-foreground">
                     <span className="h-1.5 w-1.5 rounded-full bg-emerald-400 animate-pulse" />
@@ -118,11 +132,19 @@ function RootComponent() {
                 </header>
 
                 <div className="flex-1 flex min-h-0">
-                  <main className="flex-1 min-w-0 relative">
+                  <main className="flex-1 min-w-0 min-h-0 flex flex-col">
                     <Outlet />
                   </main>
-                  <aside className="hidden lg:flex w-[340px] border-l border-border bg-sidebar/40 flex-col p-4">
-                    <UploadVault />
+                  <aside
+                    className={cn(
+                      "hidden lg:flex shrink-0 border-l border-border bg-sidebar/40 flex-col min-h-0 overflow-hidden transition-[width] duration-300 ease-out",
+                      railCollapsed ? "w-[56px] p-2 overflow-y-hidden" : "w-[340px] p-4 overflow-y-auto",
+                    )}
+                  >
+                    <UploadVault
+                      collapsed={railCollapsed}
+                      onToggle={() => setRailCollapsed((v) => !v)}
+                    />
                   </aside>
                 </div>
               </div>

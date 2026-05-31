@@ -15,7 +15,7 @@ import * as api from "@/lib/api/mindvault";
 // TYPES — unchanged public shapes. Components depend on these.
 // ============================================================================
 
-export type FileKind = "pdf" | "text" | "audio" | "video";
+export type FileKind = "pdf" | "text" | "audio" | "video" | "image";
 export type UploadStatus = "queued" | "transcribing" | "vectorizing" | "success" | "error";
 
 export interface UploadItem {
@@ -76,6 +76,8 @@ interface MindvaultState {
   workspaces: Workspace[];
   activeWorkspace: Workspace;
   setActiveWorkspace: (w: Workspace) => void;
+  createWorkspace: (name: string) => void;
+  deleteWorkspace: (id: string) => void;
 
   documents: Document[];
   uploads: UploadItem[];
@@ -95,6 +97,7 @@ interface MindvaultState {
   // Active-thread surface — ChatView reads these
   messages: ChatMessage[];
   sendMessage: (text: string) => Promise<void>;
+  regenerateLast: () => Promise<void>;
   clearChat: () => void;
   isStreaming: boolean;
 
@@ -119,6 +122,7 @@ function kindFromName(name: string): FileKind {
   const ext = name.toLowerCase().split(".").pop() ?? "";
   if (["mp3", "wav", "m4a"].includes(ext)) return "audio";
   if (["mp4", "mov", "mkv", "avi"].includes(ext)) return "video";
+  if (["png", "jpg", "jpeg", "webp", "gif"].includes(ext)) return "image";
   if (ext === "pdf") return "pdf";
   return "text";
 }
@@ -282,6 +286,53 @@ export function MindvaultProvider({ children }: { children: ReactNode }) {
     setActiveWorkspaceId(w.id);
     setActiveThreadId(null); // the workspace effect will pick/create a thread
   }, []);
+
+  const createWorkspace = useCallback((name: string) => {
+    const trimmed = name.trim();
+    if (!trimmed) return;
+    (async () => {
+      try {
+        const w = await api.createWorkspace({ name: trimmed });
+        const ws: Workspace = { id: w.id, name: w.name, emoji: w.emoji };
+        setWorkspaces((prev) => [...prev, ws]);
+        // Switch to it; the workspace effect loads its (empty) docs and
+        // auto-creates a first thread.
+        setActiveWorkspaceId(w.id);
+        setActiveThreadId(null);
+      } catch (e) {
+        setBackendError(messageOf(e));
+      }
+    })();
+  }, []);
+
+  const deleteWorkspace = useCallback(
+    (id: string) => {
+      // Refuse to delete the last workspace — there must always be one.
+      let blocked = false;
+      setWorkspaces((prev) => {
+        if (prev.length <= 1) {
+          blocked = true;
+          return prev;
+        }
+        return prev.filter((w) => w.id !== id);
+      });
+      if (blocked) {
+        setBackendError("You can't delete your only workspace.");
+        return;
+      }
+      // Drop this workspace's threads from local state too.
+      setThreads((prev) => prev.filter((t) => t.workspaceId !== id));
+      // If we deleted the active one, switch to another.
+      setActiveWorkspaceId((cur) => {
+        if (cur !== id) return cur;
+        const next = workspaces.find((w) => w.id !== id);
+        setActiveThreadId(null);
+        return next ? next.id : null;
+      });
+      api.deleteWorkspace(id).catch((e) => setBackendError(messageOf(e)));
+    },
+    [workspaces],
+  );
 
   // -------- Thread management (async internals, void-returning API) ----------
   const createThread = useCallback(
@@ -491,6 +542,62 @@ export function MindvaultProvider({ children }: { children: ReactNode }) {
     );
   }, [activeThreadId]);
 
+  const regenerateLast = useCallback(async () => {
+    const threadId = activeThreadId;
+    if (!threadId) return;
+
+    // Read current thread from state (updater gives latest), capture last user prompt.
+    let lastUserText = "";
+    setThreads((prev) => {
+      const t = prev.find((x) => x.id === threadId);
+      const lu = t ? [...t.messages].reverse().find((m) => m.role === "user") : undefined;
+      lastUserText = lu?.content ?? "";
+      return prev;
+    });
+    if (!lastUserText) return;
+
+    const assistantId = uid();
+    const patch = (mut: (t: Thread) => Thread) =>
+      setThreads((prev) => prev.map((t) => (t.id === threadId ? mut(t) : t)));
+
+    // Drop trailing assistant message(s), add a fresh streaming one.
+    patch((t) => {
+      const msgs = [...t.messages];
+      while (msgs.length && msgs[msgs.length - 1].role === "assistant") msgs.pop();
+      msgs.push({
+        id: assistantId, role: "assistant", content: "", thinking: "",
+        sources: [], streaming: true, createdAt: Date.now(),
+      });
+      return { ...t, messages: msgs, updatedAt: Date.now() };
+    });
+    setIsStreaming(true);
+
+    try {
+      for await (const evt of api.streamChat(threadId, lastUserText)) {
+        if (evt.type === "sources") {
+          const sources: SourceRef[] = evt.sources.map((s) => ({ id: s.id, name: s.name, kind: s.kind }));
+          patch((t) => ({ ...t, messages: t.messages.map((m) => (m.id === assistantId ? { ...m, sources } : m)) }));
+        } else if (evt.type === "delta" && evt.phase === "thinking") {
+          patch((t) => ({ ...t, messages: t.messages.map((m) => (m.id === assistantId ? { ...m, thinking: (m.thinking ?? "") + evt.text } : m)) }));
+        } else if (evt.type === "delta" && evt.phase === "answer") {
+          patch((t) => ({ ...t, messages: t.messages.map((m) => (m.id === assistantId ? { ...m, content: m.content + evt.text } : m)) }));
+        } else if (evt.type === "error") {
+          patch((t) => ({ ...t, messages: t.messages.map((m) => (m.id === assistantId ? { ...m, content: m.content || `⚠️ ${evt.error}`, streaming: false } : m)) }));
+          setBackendError(evt.error);
+        }
+      }
+    } catch (e) {
+      setBackendError(messageOf(e));
+    } finally {
+      patch((t) => ({
+        ...t,
+        updatedAt: Date.now(),
+        messages: t.messages.map((m) => (m.id === assistantId ? { ...m, streaming: false } : m)),
+      }));
+      setIsStreaming(false);
+    }
+  }, [activeThreadId]);
+
   const messages = activeThread?.messages ?? [];
 
   // Storage: real bytes from loaded documents (best-effort; per active workspace).
@@ -503,6 +610,8 @@ export function MindvaultProvider({ children }: { children: ReactNode }) {
         workspaces,
         activeWorkspace,
         setActiveWorkspace: handleSetActiveWorkspace,
+        createWorkspace,
+        deleteWorkspace,
         documents,
         uploads,
         enqueueFiles,
@@ -517,6 +626,7 @@ export function MindvaultProvider({ children }: { children: ReactNode }) {
         deleteThread,
         messages,
         sendMessage,
+        regenerateLast,
         clearChat,
         isStreaming,
         storageUsedMb,
@@ -564,16 +674,32 @@ async function pollUntilDone(
   onStatus: (status: string) => void,
   { intervalMs = 800, maxTries = 150 }: { intervalMs?: number; maxTries?: number } = {},
 ): Promise<void> {
+  // A freshly-created document can return 404 from the status endpoint for a
+  // little while (it's committed, but a fresh read connection races with the
+  // background ingest task's writes). That's "not visible yet", NOT a failure —
+  // keep waiting. Only a persistent run of genuine network errors is a failure.
+  let networkErrors = 0;
+  const maxNetworkErrors = 6;
+
   for (let i = 0; i < maxTries; i++) {
-    let status: string;
     try {
       const s = await api.getDocumentStatus(documentId);
-      status = s.status;
+      if ("notFound" in s) {
+        // Not visible yet — keep polling, don't count as an error.
+        await new Promise((r) => setTimeout(r, intervalMs));
+        continue;
+      }
+      networkErrors = 0;
+      onStatus(s.status);
+      if (s.status === "ready" || s.status === "error") return;
     } catch {
-      status = "error";
+      networkErrors += 1;
+      if (networkErrors >= maxNetworkErrors) {
+        onStatus("error");
+        return;
+      }
     }
-    onStatus(status);
-    if (status === "ready" || status === "error") return;
     await new Promise((r) => setTimeout(r, intervalMs));
   }
+  // Ran out of tries without a terminal status — leave the last known state.
 }

@@ -1,8 +1,9 @@
 import { useEffect, useRef, useState, FormEvent } from "react";
 import { motion, AnimatePresence } from "framer-motion";
-import { ChevronDown, Send, Paperclip, Cpu, Sparkles, FileText, FileAudio, FileVideo, Square } from "lucide-react";
+import { ChevronDown, Send, Paperclip, Cpu, Sparkles, FileText, FileAudio, FileVideo, FileImage, Square, Copy, Check, RotateCcw, X } from "lucide-react";
 import { useMindvault, ChatMessage, FileKind } from "@/context/MindvaultContext";
 import { Accordion, AccordionContent, AccordionItem, AccordionTrigger } from "@/components/ui/accordion";
+import { Markdown } from "@/components/Markdown";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 
@@ -16,10 +17,18 @@ const SUGGESTIONS = [
 function sourceIcon(kind: FileKind) {
   if (kind === "audio") return FileAudio;
   if (kind === "video") return FileVideo;
+  if (kind === "image") return FileImage;
   return FileText;
 }
 
-function MessageBlock({ msg }: { msg: ChatMessage }) {
+function MessageBlock({
+  msg, isLast, onRegenerate, isStreaming,
+}: {
+  msg: ChatMessage;
+  isLast?: boolean;
+  onRegenerate?: () => void;
+  isStreaming?: boolean;
+}) {
   if (msg.role === "user") {
     return (
       <motion.div
@@ -27,7 +36,7 @@ function MessageBlock({ msg }: { msg: ChatMessage }) {
         animate={{ opacity: 1, y: 0 }}
         className="flex justify-end"
       >
-        <div className="max-w-[78%] rounded-2xl rounded-tr-md bg-primary text-primary-foreground px-4 py-2.5 text-[15px] shadow-elegant">
+        <div className="max-w-[80%] rounded-2xl rounded-tr-md bg-surface border border-border text-foreground px-4 py-2.5 text-[15px]">
           {msg.content}
         </div>
       </motion.div>
@@ -38,18 +47,15 @@ function MessageBlock({ msg }: { msg: ChatMessage }) {
     <motion.div
       initial={{ opacity: 0, y: 8 }}
       animate={{ opacity: 1, y: 0 }}
-      className="flex gap-3 items-start"
+      className="w-full"
     >
-      <div className="h-8 w-8 rounded-lg bg-gradient-violet shadow-glow flex items-center justify-center shrink-0 mt-1">
-        <Sparkles className="h-4 w-4 text-primary-foreground" />
-      </div>
-      <div className="min-w-0 flex-1 space-y-3">
+      <div className="min-w-0 space-y-3">
         {msg.thinking && (
           <Accordion type="single" collapsible className="w-full">
-            <AccordionItem value="thinking" className="border border-border rounded-xl bg-surface/40 px-3">
-              <AccordionTrigger className="text-xs uppercase tracking-[0.16em] text-muted-foreground hover:no-underline py-2.5">
+            <AccordionItem value="thinking" className="border-0 rounded-xl bg-muted/20 px-3">
+              <AccordionTrigger className="text-xs uppercase tracking-[0.16em] text-muted-foreground/80 hover:no-underline py-2.5">
                 <span className="flex items-center gap-2">
-                  <Cpu className="h-3.5 w-3.5 text-primary" />
+                  <Cpu className="h-3.5 w-3.5 text-muted-foreground/60" />
                   Thinking Process
                 </span>
               </AccordionTrigger>
@@ -62,41 +68,163 @@ function MessageBlock({ msg }: { msg: ChatMessage }) {
           </Accordion>
         )}
 
-        <div className="text-[15px] leading-relaxed whitespace-pre-wrap text-foreground">
-          {msg.content}
-          {msg.streaming && (
-            <motion.span
-              animate={{ opacity: [0.2, 1, 0.2] }}
-              transition={{ duration: 1.2, repeat: Infinity }}
-              className="inline-block w-1.5 h-4 bg-primary ml-0.5 align-middle rounded-sm"
-            />
-          )}
-        </div>
+        {/* While streaming with no answer text yet → Gemini-style three dots */}
+        {msg.streaming && !msg.content ? (
+          <div className="thinking-dots py-1" aria-label="Thinking">
+            <span /><span /><span />
+          </div>
+        ) : (
+          <div>
+            <Markdown content={msg.content} />
+            {msg.streaming && (
+              <span className="thinking-dots ml-1 align-middle inline-flex">
+                <span /><span /><span />
+              </span>
+            )}
+          </div>
+        )}
 
-        {msg.sources && msg.sources.length > 0 && !msg.streaming && (
-          <motion.div
-            initial={{ opacity: 0, y: 6 }}
-            animate={{ opacity: 1, y: 0 }}
-            transition={{ delay: 0.1 }}
-            className="flex flex-wrap gap-1.5 pt-1"
-          >
-            <span className="text-[10px] uppercase tracking-[0.18em] text-muted-foreground self-center mr-1">Sources</span>
-            {msg.sources.map((s) => {
-              const Icon = sourceIcon(s.kind);
-              return (
-                <button
-                  key={s.id}
-                  className="group flex items-center gap-1.5 rounded-full border border-border bg-surface hover:bg-surface-hover hover:border-primary/50 transition-all px-2.5 py-1 text-[11.5px]"
-                >
-                  <Icon className="h-3 w-3 text-primary" />
-                  <span className="truncate max-w-[200px]">{s.name}</span>
-                </button>
-              );
-            })}
-          </motion.div>
+        {!msg.streaming && msg.content && (
+          <div className="flex items-start justify-between gap-3 pt-1">
+            {/* Actions — bottom-left */}
+            <MessageActions
+              content={msg.content}
+              canRegenerate={!!isLast && !isStreaming}
+              onRegenerate={onRegenerate}
+            />
+
+            {/* Sources — right side, collapses overflow behind "+N more" */}
+            {msg.sources && msg.sources.length > 0 && (
+              <SourceList sources={msg.sources} />
+            )}
+          </div>
         )}
       </div>
     </motion.div>
+  );
+}
+
+/* Source chips: shows a few inline, hides the rest behind a "+N more" toggle. */
+function SourceList({ sources }: { sources: { id: string; name: string; kind: FileKind }[] }) {
+  const [expanded, setExpanded] = useState(false);
+  const MAX_INLINE = 3;
+  const overflow = sources.length - MAX_INLINE;
+  const visible = expanded ? sources : sources.slice(0, MAX_INLINE);
+
+  return (
+    <div className="flex flex-wrap justify-end gap-1.5 min-w-0 max-w-[60%]">
+      {visible.map((s) => {
+        const Icon = sourceIcon(s.kind);
+        return (
+          <button
+            key={s.id}
+            className="group flex items-center gap-1.5 rounded-full border border-border bg-surface hover:bg-surface-hover hover:border-foreground/30 transition-all px-2.5 py-1 text-[11.5px]"
+            title={s.name}
+          >
+            <Icon className="h-3 w-3 text-muted-foreground shrink-0" />
+            <span className="truncate max-w-[160px]">{s.name}</span>
+          </button>
+        );
+      })}
+      {overflow > 0 && (
+        <button
+          type="button"
+          onClick={() => setExpanded((v) => !v)}
+          className="rounded-full border border-border bg-surface hover:bg-surface-hover hover:border-foreground/30 transition-all px-2.5 py-1 text-[11.5px] text-muted-foreground"
+        >
+          {expanded ? "Show less" : `+${overflow} more`}
+        </button>
+      )}
+    </div>
+  );
+}
+
+/* Copy + Regenerate, shown under each finished assistant answer (left side). */
+function MessageActions({
+  content, canRegenerate, onRegenerate,
+}: {
+  content: string;
+  canRegenerate: boolean;
+  onRegenerate?: () => void;
+}) {
+  const [copied, setCopied] = useState(false);
+  const copy = async () => {
+    try {
+      await navigator.clipboard.writeText(content);
+      setCopied(true);
+      setTimeout(() => setCopied(false), 1500);
+    } catch {
+      /* clipboard unavailable */
+    }
+  };
+  return (
+    <div className="flex items-center gap-0.5 shrink-0">
+      <button
+        type="button"
+        onClick={copy}
+        title="Copy"
+        className="h-7 w-7 rounded-md flex items-center justify-center text-muted-foreground hover:text-foreground hover:bg-surface-hover transition-colors"
+      >
+        {copied ? <Check className="h-3.5 w-3.5 text-emerald-400/80" /> : <Copy className="h-3.5 w-3.5" />}
+      </button>
+      {canRegenerate && (
+        <button
+          type="button"
+          onClick={() => onRegenerate?.()}
+          title="Regenerate"
+          className="h-7 w-7 rounded-md flex items-center justify-center text-muted-foreground hover:text-foreground hover:bg-surface-hover transition-colors"
+        >
+          <RotateCcw className="h-3.5 w-3.5" />
+        </button>
+      )}
+    </div>
+  );
+}
+
+/* A staged attachment chip — image thumbnail or a file pill, with a remove button. */
+function StagedChip({ file, onRemove }: { file: File; onRemove: () => void }) {
+  const ext = file.name.toLowerCase().split(".").pop() ?? "";
+  const isImage = ["png", "jpg", "jpeg", "webp", "gif"].includes(ext);
+  const isAudio = ["mp3", "wav", "m4a"].includes(ext);
+  const isVideo = ["mp4", "mov", "mkv", "avi"].includes(ext);
+  const Icon = isAudio ? FileAudio : isVideo ? FileVideo : FileText;
+
+  const [url, setUrl] = useState<string | null>(null);
+  useEffect(() => {
+    if (!isImage) return;
+    // Guard: createObjectURL throws if `file` isn't a Blob/File. Never let a
+    // preview crash the whole composer.
+    let u: string | null = null;
+    try {
+      u = URL.createObjectURL(file);
+      setUrl(u);
+    } catch {
+      setUrl(null);
+    }
+    return () => {
+      if (u) URL.revokeObjectURL(u);
+    };
+  }, [file, isImage]);
+
+  return (
+    <div className="group relative flex items-center gap-2 rounded-lg border border-border bg-surface pr-2 max-w-[200px]">
+      {isImage && url ? (
+        <img src={url} alt={file.name} className="h-11 w-11 rounded-l-lg object-cover shrink-0" />
+      ) : (
+        <div className="h-11 w-11 rounded-l-lg bg-surface-hover flex items-center justify-center shrink-0">
+          <Icon className="h-4 w-4 text-muted-foreground" />
+        </div>
+      )}
+      <span className="text-[12px] truncate py-1">{file.name}</span>
+      <button
+        type="button"
+        onClick={onRemove}
+        title="Remove"
+        className="absolute -top-1.5 -right-1.5 h-5 w-5 rounded-full bg-muted border border-border flex items-center justify-center text-muted-foreground hover:text-foreground hover:bg-surface-hover"
+      >
+        <X className="h-3 w-3" />
+      </button>
+    </div>
   );
 }
 
@@ -108,8 +236,8 @@ function EmptyChat({ onPick }: { onPick: (s: string) => void }) {
       className="h-full flex flex-col items-center justify-center px-6 text-center"
     >
       <div className="relative mb-6">
-        <div className="absolute inset-0 bg-gradient-violet blur-3xl opacity-30 rounded-full" />
-        <div className="relative h-16 w-16 rounded-2xl bg-gradient-violet shadow-glow flex items-center justify-center">
+        <div className="absolute inset-0 bg-primary/10 blur-2xl rounded-full" />
+        <div className="relative h-16 w-16 rounded-2xl bg-gradient-violet flex items-center justify-center">
           <Sparkles className="h-7 w-7 text-primary-foreground" />
         </div>
       </div>
@@ -143,9 +271,13 @@ function EmptyChat({ onPick }: { onPick: (s: string) => void }) {
 function ChatTranscript({
   messages,
   onPickSuggestion,
+  onRegenerate,
+  isStreaming,
 }: {
   messages: ChatMessage[];
   onPickSuggestion: (s: string) => void;
+  onRegenerate: () => void;
+  isStreaming: boolean;
 }) {
   const scrollRef = useRef<HTMLDivElement>(null);
 
@@ -153,18 +285,27 @@ function ChatTranscript({
     scrollRef.current?.scrollTo({ top: scrollRef.current.scrollHeight, behavior: "smooth" });
   }, [messages]);
 
+  // Index of the last assistant message (only it gets a Regenerate button).
+  const lastAssistantId = [...messages].reverse().find((m) => m.role === "assistant")?.id;
+
   return (
-    <div ref={scrollRef} className="flex-1 overflow-y-auto">
-      <div className="max-w-3xl mx-auto px-6 py-8 pb-44">
+    <div ref={scrollRef} className="flex-1 min-h-0 overflow-y-auto">
+      <div className="max-w-3xl mx-auto px-6 py-8">
         {messages.length === 0 ? (
-          <div className="min-h-[60vh]">
+          <div className="min-h-[55vh]">
             <EmptyChat onPick={onPickSuggestion} />
           </div>
         ) : (
           <div className="space-y-8">
             <AnimatePresence initial={false}>
               {messages.map((m) => (
-                <MessageBlock key={m.id} msg={m} />
+                <MessageBlock
+                  key={m.id}
+                  msg={m}
+                  isLast={m.id === lastAssistantId}
+                  isStreaming={isStreaming}
+                  onRegenerate={onRegenerate}
+                />
               ))}
             </AnimatePresence>
           </div>
@@ -175,18 +316,37 @@ function ChatTranscript({
 }
 
 export function ChatView() {
-  const { messages, sendMessage, isStreaming, activeThread, activeThreadId } = useMindvault();
+  const { messages, sendMessage, regenerateLast, isStreaming, activeThread, activeThreadId, enqueueFiles } = useMindvault();
   const [input, setInput] = useState("");
+  const [staged, setStaged] = useState<File[]>([]);
   const inputRef = useRef<HTMLTextAreaElement>(null);
+  const fileInputRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
     inputRef.current?.focus();
   }, [isStreaming, activeThreadId]);
 
+  const addStaged = (files: File[]) => {
+    if (files.length) setStaged((prev) => [...prev, ...files]);
+  };
+  const removeStaged = (idx: number) => setStaged((prev) => prev.filter((_, i) => i !== idx));
+
   const submit = async (text: string) => {
-    if (!text.trim() || isStreaming || !activeThreadId) return;
+    if (isStreaming || !activeThreadId) return;
+    const hasFiles = staged.length > 0;
+    const hasText = !!text.trim();
+    if (!hasFiles && !hasText) return;
+
+    // Upload any staged files into the workspace first, then ask the question.
+    if (hasFiles) {
+      enqueueFiles(staged);
+      setStaged([]);
+    }
     setInput("");
-    await sendMessage(text);
+
+    if (hasText) {
+      await sendMessage(text);
+    }
   };
 
   const onSubmit = (e: FormEvent) => {
@@ -195,37 +355,37 @@ export function ChatView() {
   };
 
   return (
-    <div className="flex flex-col h-full relative">
-      {/* Thread title strip — quiet, just enough to confirm context */}
-      {activeThread && (
-        <div className="border-b border-border/60 px-6 py-3 backdrop-blur-sm bg-background/40">
-          <div className="max-w-3xl mx-auto flex items-center gap-2">
-            <MessageDot />
-            <span className="text-sm font-medium truncate">{activeThread.title}</span>
-            <span className="text-[11px] text-muted-foreground ml-auto tabular-nums">
-              {activeThread.messages.length} {activeThread.messages.length === 1 ? "message" : "messages"}
-            </span>
-          </div>
-        </div>
-      )}
-
+    <div className="flex flex-col h-full min-h-0">
       {/* `key` is the thread-switch boundary — see ChatTranscript comment. */}
       <ChatTranscript
         key={activeThreadId ?? "no-thread"}
         messages={messages}
         onPickSuggestion={(s) => void submit(s)}
+        onRegenerate={() => void regenerateLast()}
+        isStreaming={isStreaming}
       />
 
-      {/* Floating composer */}
-      <div className="absolute bottom-0 left-0 right-0 pointer-events-none">
-        <div className="max-w-3xl mx-auto px-6 pb-6 pointer-events-auto">
+      {/* Composer — pinned at the bottom in normal flow, so it never overlaps
+          the transcript. A soft fade rises from it into the scroll area. */}
+      <div className="shrink-0 relative">
+        <div className="pointer-events-none absolute -top-8 left-0 right-0 h-8 bg-gradient-to-t from-background to-transparent" />
+        <div className="max-w-3xl mx-auto w-full px-6 pb-5 pt-1">
           <form
             onSubmit={onSubmit}
             className={cn(
               "glass rounded-2xl border border-border shadow-elegant transition-all",
-              "focus-within:border-primary/60 focus-within:shadow-glow",
+              "focus-within:border-foreground/30",
             )}
           >
+            {/* Staged attachments preview (expands the composer, Gemini-style) */}
+            {staged.length > 0 && (
+              <div className="flex flex-wrap gap-2 px-3 pt-3">
+                {staged.map((f, idx) => (
+                  <StagedChip key={`${f.name}-${idx}`} file={f} onRemove={() => removeStaged(idx)} />
+                ))}
+              </div>
+            )}
+
             <textarea
               ref={inputRef}
               value={input}
@@ -238,7 +398,9 @@ export function ChatView() {
               }}
               rows={1}
               placeholder={
-                activeThread
+                staged.length > 0
+                  ? "Add a caption or question… (optional)"
+                  : activeThread
                   ? `Ask in ${activeThread.title}…`
                   : "Ask anything about your knowledge…"
               }
@@ -247,7 +409,25 @@ export function ChatView() {
             />
             <div className="flex items-center justify-between px-2.5 pb-2.5 pt-1">
               <div className="flex items-center gap-1">
-                <Button type="button" variant="ghost" size="sm" className="h-8 gap-1.5 text-xs text-muted-foreground">
+                <input
+                  ref={fileInputRef}
+                  type="file"
+                  multiple
+                  accept=".pdf,.docx,.pptx,.xlsx,.csv,.json,.rtf,.txt,.md,.png,.jpg,.jpeg,.webp,.gif,.mp3,.wav,.m4a,.mp4,.mov"
+                  className="hidden"
+                  onChange={(e) => {
+                    const files = Array.from(e.target.files ?? []);
+                    addStaged(files);
+                    e.target.value = ""; // allow re-selecting the same file
+                  }}
+                />
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="sm"
+                  className="h-8 gap-1.5 text-xs text-muted-foreground"
+                  onClick={() => fileInputRef.current?.click()}
+                >
                   <Paperclip className="h-3.5 w-3.5" />
                   Attach
                 </Button>
@@ -260,8 +440,8 @@ export function ChatView() {
               <Button
                 type="submit"
                 size="sm"
-                disabled={!input.trim() || isStreaming || !activeThreadId}
-                className="h-8 w-8 p-0 bg-gradient-violet hover:opacity-90 shadow-glow"
+                disabled={(!input.trim() && staged.length === 0) || isStreaming || !activeThreadId}
+                className="h-8 w-8 p-0 bg-primary text-primary-foreground hover:opacity-90 transition-opacity disabled:bg-surface-hover disabled:text-muted-foreground/50 disabled:border disabled:border-border disabled:opacity-100"
               >
                 {isStreaming ? <Square className="h-3.5 w-3.5" /> : <Send className="h-3.5 w-3.5" />}
               </Button>
@@ -276,12 +456,3 @@ export function ChatView() {
   );
 }
 
-// Small green dot — visual "live thread" indicator next to the title.
-function MessageDot() {
-  return (
-    <span className="relative flex h-2 w-2">
-      <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-primary opacity-60" />
-      <span className="relative inline-flex rounded-full h-2 w-2 bg-primary" />
-    </span>
-  );
-}
