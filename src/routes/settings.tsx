@@ -20,6 +20,7 @@ export const Route = createFileRoute("/settings")({
 });
 
 type Provider = "CLOUD" | "LOCAL";
+type TProvider = "LOCAL" | "GEMINI" | "GROQ" | "DEEPGRAM";
 
 function Segmented({
   value,
@@ -72,6 +73,17 @@ function SettingsPage() {
   const [embProvider, setEmbProvider] = useState<Provider>("LOCAL");
   const [cloudEmbModel, setCloudEmbModel] = useState("");
   const [embModel, setEmbModel] = useState("");
+  const [transcriptionProvider, setTranscriptionProvider] = useState<TProvider>("LOCAL");
+  const [cloudTranscriptionModel, setCloudTranscriptionModel] = useState("");
+  const [groqModel, setGroqModel] = useState("");
+  const [groqKey, setGroqKey] = useState("");
+  const [hasGroqKey, setHasGroqKey] = useState(false);
+  const [groqHint, setGroqHint] = useState("");
+  const [deepgramModel, setDeepgramModel] = useState("");
+  const [deepgramKey, setDeepgramKey] = useState("");
+  const [hasDeepgramKey, setHasDeepgramKey] = useState(false);
+  const [deepgramHint, setDeepgramHint] = useState("");
+  const [deepgramDiarize, setDeepgramDiarize] = useState(true);
   const [ollamaUrl, setOllamaUrl] = useState("");
   const [apiKey, setApiKey] = useState(""); // blank = leave unchanged
 
@@ -95,6 +107,15 @@ function SettingsPage() {
         setInitialEmbProvider((s.embeddingProvider as Provider) ?? "LOCAL");
         setCloudEmbModel(s.cloudEmbeddingModel);
         setEmbModel(s.embeddingModel);
+        setTranscriptionProvider((s.transcriptionProvider as TProvider) ?? "LOCAL");
+        setCloudTranscriptionModel(s.cloudTranscriptionModel);
+        setGroqModel(s.groqTranscriptionModel);
+        setHasGroqKey(s.hasGroqKey);
+        setGroqHint(s.groqKeyHint);
+        setDeepgramModel(s.deepgramTranscriptionModel);
+        setHasDeepgramKey(s.hasDeepgramKey);
+        setDeepgramHint(s.deepgramKeyHint);
+        setDeepgramDiarize(s.deepgramDiarize);
         setOllamaUrl(s.ollamaBaseUrl);
       } catch (e) {
         setLoadError(e instanceof Error ? e.message : String(e));
@@ -115,6 +136,13 @@ function SettingsPage() {
         embedding_provider: embProvider,
         cloud_embedding_model: cloudEmbModel,
         embedding_model: embModel,
+        transcription_provider: transcriptionProvider,
+        cloud_transcription_model: cloudTranscriptionModel,
+        groq_transcription_model: groqModel,
+        deepgram_transcription_model: deepgramModel,
+        deepgram_diarize: deepgramDiarize,
+        ...(groqKey.trim() ? { groq_api_key: groqKey.trim() } : {}),
+        ...(deepgramKey.trim() ? { deepgram_api_key: deepgramKey.trim() } : {}),
         ollama_base_url: ollamaUrl,
       };
       if (apiKey.trim()) patch.google_api_key = apiKey.trim();
@@ -138,10 +166,18 @@ function SettingsPage() {
     setReembedMsg(null);
     try {
       const r = await api.reembedWorkspace(activeWorkspace.id);
-      setReembedMsg(
+      let msg =
         `Re-embedded ${r.reembedded} document${r.reembedded === 1 ? "" : "s"}` +
-          (r.failed ? `, ${r.failed} failed.` : "."),
-      );
+        (r.failed ? `, ${r.failed} failed.` : ".");
+      if (r.failed && r.errors.length) {
+        // Surface the most common reason (often a transient rate limit — just retry).
+        const first = r.errors[0];
+        const rateLimited = r.errors.some((e) => /429|rate|quota|resource exhausted/i.test(e));
+        msg += rateLimited
+          ? " Looks like a rate limit — wait a moment and re-embed again to finish the rest."
+          : ` First error: ${first}`;
+      }
+      setReembedMsg(msg);
     } catch (e) {
       setReembedMsg(e instanceof Error ? e.message : String(e));
     } finally {
@@ -240,6 +276,82 @@ function SettingsPage() {
             </button>
             {reembedMsg && <span className="text-xs text-muted-foreground">{reembedMsg}</span>}
           </div>
+        </section>
+
+        {/* Transcription provider */}
+        <section className="mt-6 rounded-2xl border border-border bg-card p-6">
+          <h2 className="text-xs uppercase tracking-[0.18em] text-muted-foreground">Transcription</h2>
+          <Row title="Provider" desc="How audio is turned into searchable text">
+            <div className="inline-flex flex-wrap gap-0.5 rounded-lg border border-border bg-surface p-0.5">
+              {(["LOCAL", "GEMINI", "GROQ", "DEEPGRAM"] as TProvider[]).map((opt) => (
+                <button
+                  key={opt}
+                  type="button"
+                  onClick={() => setTranscriptionProvider(opt)}
+                  className={`px-3 py-1.5 text-xs font-medium rounded-md transition ${
+                    transcriptionProvider === opt
+                      ? "bg-gradient-violet text-primary-foreground shadow-glow"
+                      : "text-muted-foreground hover:text-foreground"
+                  }`}
+                >
+                  {opt === "LOCAL" ? "Local" : opt === "GEMINI" ? "Gemini" : opt === "GROQ" ? "Groq" : "Deepgram"}
+                </button>
+              ))}
+            </div>
+          </Row>
+
+          {transcriptionProvider === "LOCAL" && (
+            <Row title="Local engine" desc="faster-whisper (tiny/int8) runs on your CPU">
+              <span className="text-sm text-muted-foreground font-mono">whisper · tiny</span>
+            </Row>
+          )}
+
+          {transcriptionProvider === "GEMINI" && (
+            <Row title="Gemini model" desc="Audio-capable Flash variant (Flash Lite recommended)">
+              <Input value={cloudTranscriptionModel} onChange={(e) => setCloudTranscriptionModel(e.target.value)} className="w-64 bg-surface border-border font-mono text-sm" />
+            </Row>
+          )}
+
+          {transcriptionProvider === "GROQ" && (
+            <>
+              <Row title="Groq model" desc="Whisper large-v3 on Groq's fast hardware">
+                <Input value={groqModel} onChange={(e) => setGroqModel(e.target.value)} className="w-64 bg-surface border-border font-mono text-sm" />
+              </Row>
+              <Row title="Groq API key" desc={hasGroqKey ? `Saved (${groqHint}). Enter to replace.` : "Get a free key at console.groq.com"}>
+                <Input type="password" value={groqKey} onChange={(e) => setGroqKey(e.target.value)} placeholder={hasGroqKey ? "••••••••" : "gsk_…"} className="w-64 bg-surface border-border font-mono text-sm" />
+              </Row>
+            </>
+          )}
+
+          {transcriptionProvider === "DEEPGRAM" && (
+            <>
+              <Row title="Deepgram model" desc="Nova-3 — handles large files">
+                <Input value={deepgramModel} onChange={(e) => setDeepgramModel(e.target.value)} className="w-64 bg-surface border-border font-mono text-sm" />
+              </Row>
+              <Row title="Deepgram API key" desc={hasDeepgramKey ? `Saved (${deepgramHint}). Enter to replace.` : "$200 free credit at console.deepgram.com"}>
+                <Input type="password" value={deepgramKey} onChange={(e) => setDeepgramKey(e.target.value)} placeholder={hasDeepgramKey ? "••••••••" : "Token…"} className="w-64 bg-surface border-border font-mono text-sm" />
+              </Row>
+              <Row title="Speaker labels" desc="Diarization — tag who said what">
+                <button
+                  type="button"
+                  onClick={() => setDeepgramDiarize((v) => !v)}
+                  className={`px-3 py-1.5 text-xs font-medium rounded-md border transition ${deepgramDiarize ? "bg-gradient-violet text-primary-foreground border-transparent" : "border-border text-muted-foreground hover:text-foreground"}`}
+                >
+                  {deepgramDiarize ? "On" : "Off"}
+                </button>
+              </Row>
+            </>
+          )}
+
+          <p className="mt-3 text-xs leading-relaxed text-muted-foreground">
+            {transcriptionProvider === "LOCAL"
+              ? "Everything is transcribed locally. Best on capable hardware — large media can be slow or heavy on low-RAM machines."
+              : transcriptionProvider === "GEMINI"
+              ? "Audio is transcribed by Gemini (no local RAM cost). Video, or audio over ~14MB, falls back to local."
+              : transcriptionProvider === "GROQ"
+              ? "Audio is transcribed by Whisper on Groq — very fast, free tier up to 25MB. Video or larger files fall back to local."
+              : "Audio is transcribed by Deepgram — handles large files and labels speakers. Needs the deepgram-sdk package installed. Video falls back to local."}
+          </p>
         </section>
 
         {/* Credentials / connection */}

@@ -98,8 +98,10 @@ interface MindvaultState {
   messages: ChatMessage[];
   sendMessage: (text: string) => Promise<void>;
   regenerateLast: () => Promise<void>;
+  editMessage: (index: number, newText: string) => Promise<void>;
   clearChat: () => void;
   isStreaming: boolean;
+  stopStreaming: () => void;
 
   storageUsedMb: number;
   storageQuotaMb: number;
@@ -154,6 +156,11 @@ export function MindvaultProvider({ children }: { children: ReactNode }) {
   const [threads, setThreads] = useState<Thread[]>([]);
   const [activeThreadId, setActiveThreadId] = useState<string | null>(null);
   const [isStreaming, setIsStreaming] = useState(false);
+  const streamAbortRef = useRef<AbortController | null>(null);
+
+  const stopStreaming = useCallback(() => {
+    streamAbortRef.current?.abort();
+  }, []);
   const [backendError, setBackendError] = useState<string | null>(null);
 
   const activeWorkspace =
@@ -486,9 +493,11 @@ export function MindvaultProvider({ children }: { children: ReactNode }) {
         };
       });
       setIsStreaming(true);
+      const ac = new AbortController();
+      streamAbortRef.current = ac;
 
       try {
-        for await (const evt of api.streamChat(threadId, text)) {
+        for await (const evt of api.streamChat(threadId, text, { signal: ac.signal })) {
           if (evt.type === "sources") {
             const sources: SourceRef[] = evt.sources.map((s) => ({ id: s.id, name: s.name, kind: s.kind }));
             patch((t) => ({
@@ -522,8 +531,12 @@ export function MindvaultProvider({ children }: { children: ReactNode }) {
           }
         }
       } catch (e) {
-        setBackendError(messageOf(e));
+        // Aborting the stream (user pressed Stop) is not an error.
+        if (!(e instanceof DOMException && e.name === "AbortError")) {
+          setBackendError(messageOf(e));
+        }
       } finally {
+        streamAbortRef.current = null;
         patch((t) => ({
           ...t,
           updatedAt: Date.now(),
@@ -533,6 +546,32 @@ export function MindvaultProvider({ children }: { children: ReactNode }) {
       }
     },
     [activeThreadId],
+  );
+
+  const editMessage = useCallback(
+    async (index: number, newText: string) => {
+      const threadId = activeThreadId;
+      if (!threadId || !newText.trim()) return;
+
+      // Truncate on the backend (drop the edited message and everything after).
+      try {
+        await api.truncateThreadFrom(threadId, index);
+      } catch (e) {
+        setBackendError(messageOf(e));
+        // Keep local UX consistent even if the server truncate fails.
+      }
+
+      // Drop everything from `index` onward locally.
+      setThreads((prev) =>
+        prev.map((t) =>
+          t.id === threadId ? { ...t, messages: t.messages.slice(0, index), updatedAt: Date.now() } : t,
+        ),
+      );
+
+      // Re-ask with the edited text as a fresh turn.
+      await sendMessage(newText);
+    },
+    [activeThreadId, sendMessage],
   );
 
   const clearChat = useCallback(() => {
@@ -571,9 +610,11 @@ export function MindvaultProvider({ children }: { children: ReactNode }) {
       return { ...t, messages: msgs, updatedAt: Date.now() };
     });
     setIsStreaming(true);
+    const ac = new AbortController();
+    streamAbortRef.current = ac;
 
     try {
-      for await (const evt of api.streamChat(threadId, lastUserText)) {
+      for await (const evt of api.streamChat(threadId, lastUserText, { signal: ac.signal })) {
         if (evt.type === "sources") {
           const sources: SourceRef[] = evt.sources.map((s) => ({ id: s.id, name: s.name, kind: s.kind }));
           patch((t) => ({ ...t, messages: t.messages.map((m) => (m.id === assistantId ? { ...m, sources } : m)) }));
@@ -587,8 +628,11 @@ export function MindvaultProvider({ children }: { children: ReactNode }) {
         }
       }
     } catch (e) {
-      setBackendError(messageOf(e));
+      if (!(e instanceof DOMException && e.name === "AbortError")) {
+        setBackendError(messageOf(e));
+      }
     } finally {
+      streamAbortRef.current = null;
       patch((t) => ({
         ...t,
         updatedAt: Date.now(),
@@ -627,8 +671,10 @@ export function MindvaultProvider({ children }: { children: ReactNode }) {
         messages,
         sendMessage,
         regenerateLast,
+        editMessage,
         clearChat,
         isStreaming,
+        stopStreaming,
         storageUsedMb,
         storageQuotaMb,
         backendError,

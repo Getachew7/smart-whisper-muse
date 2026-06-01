@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, FormEvent } from "react";
 import { motion, AnimatePresence } from "framer-motion";
-import { ChevronDown, Send, Paperclip, Cpu, Sparkles, FileText, FileAudio, FileVideo, FileImage, Square, Copy, Check, RotateCcw, X } from "lucide-react";
+import { ChevronDown, Send, Paperclip, Cpu, Sparkles, FileText, FileAudio, FileVideo, FileImage, Square, Copy, Check, RotateCcw, X, Pencil } from "lucide-react";
 import { useMindvault, ChatMessage, FileKind } from "@/context/MindvaultContext";
 import { Accordion, AccordionContent, AccordionItem, AccordionTrigger } from "@/components/ui/accordion";
 import { Markdown } from "@/components/Markdown";
@@ -21,23 +21,94 @@ function sourceIcon(kind: FileKind) {
   return FileText;
 }
 
+function formatTime(ms?: number): string {
+  if (!ms) return "";
+  try {
+    return new Date(ms).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
+  } catch {
+    return "";
+  }
+}
+
 function MessageBlock({
-  msg, isLast, onRegenerate, isStreaming,
+  msg, index, isLast, isLastUser, onRegenerate, onEdit, isStreaming,
 }: {
   msg: ChatMessage;
+  index: number;
   isLast?: boolean;
+  isLastUser?: boolean;
   onRegenerate?: () => void;
+  onEdit?: (index: number, newText: string) => void;
   isStreaming?: boolean;
 }) {
+  const [editing, setEditing] = useState(false);
+  const [draft, setDraft] = useState(msg.content);
+
   if (msg.role === "user") {
+    if (editing) {
+      return (
+        <div className="flex justify-end">
+          <div className="w-full max-w-[80%]">
+            <textarea
+              autoFocus
+              value={draft}
+              onChange={(e) => setDraft(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === "Enter" && !e.shiftKey) {
+                  e.preventDefault();
+                  if (draft.trim()) { onEdit?.(index, draft.trim()); setEditing(false); }
+                } else if (e.key === "Escape") {
+                  setDraft(msg.content); setEditing(false);
+                }
+              }}
+              rows={2}
+              className="w-full resize-none rounded-2xl bg-input border border-border px-4 py-2.5 text-[15px] outline-none focus:border-foreground/30"
+            />
+            <div className="flex justify-end gap-2 mt-2">
+              <Button
+                type="button" variant="ghost" size="sm"
+                className="h-8 text-xs"
+                onClick={() => { setDraft(msg.content); setEditing(false); }}
+              >
+                Cancel
+              </Button>
+              <Button
+                type="button" size="sm"
+                disabled={!draft.trim()}
+                className="h-8 text-xs bg-primary text-primary-foreground hover:opacity-90 disabled:opacity-50"
+                onClick={() => { if (draft.trim()) { onEdit?.(index, draft.trim()); setEditing(false); } }}
+              >
+                Update
+              </Button>
+            </div>
+          </div>
+        </div>
+      );
+    }
     return (
       <motion.div
         initial={{ opacity: 0, y: 8 }}
         animate={{ opacity: 1, y: 0 }}
-        className="flex justify-end"
+        className="group flex flex-col items-end"
       >
         <div className="max-w-[80%] rounded-2xl rounded-tr-md bg-surface border border-border text-foreground px-4 py-2.5 text-[15px]">
           {msg.content}
+        </div>
+        {/* timestamp always; edit (last only) + copy reveal on hover */}
+        <div className="flex items-center gap-1 mt-1 pr-1 h-5">
+          {isLastUser && (
+            <button
+              type="button"
+              onClick={() => { setDraft(msg.content); setEditing(true); }}
+              title="Edit"
+              disabled={isStreaming}
+              className="opacity-0 group-hover:opacity-100 transition-opacity h-6 w-6 rounded-md flex items-center justify-center text-muted-foreground hover:text-foreground hover:bg-surface-hover disabled:opacity-0"
+            >
+              <Pencil className="h-3 w-3" />
+            </button>
+          )}
+          <CopyButton text={msg.content} className="opacity-0 group-hover:opacity-100 transition-opacity" />
+          <span className="ml-1 text-[10.5px] text-muted-foreground/70 tabular-nums">{formatTime(msg.createdAt)}</span>
         </div>
       </motion.div>
     );
@@ -47,7 +118,7 @@ function MessageBlock({
     <motion.div
       initial={{ opacity: 0, y: 8 }}
       animate={{ opacity: 1, y: 0 }}
-      className="w-full"
+      className="group w-full"
     >
       <div className="min-w-0 space-y-3">
         {msg.thinking && (
@@ -85,7 +156,10 @@ function MessageBlock({
         )}
 
         {!msg.streaming && msg.content && (
-          <div className="flex items-start justify-between gap-3 pt-1">
+          <div className={cn(
+            "flex items-start justify-between gap-3 pt-1 transition-opacity",
+            isLast ? "opacity-100" : "opacity-0 group-hover:opacity-100 focus-within:opacity-100",
+          )}>
             {/* Actions — bottom-left */}
             <MessageActions
               content={msg.content}
@@ -140,17 +214,11 @@ function SourceList({ sources }: { sources: { id: string; name: string; kind: Fi
 }
 
 /* Copy + Regenerate, shown under each finished assistant answer (left side). */
-function MessageActions({
-  content, canRegenerate, onRegenerate,
-}: {
-  content: string;
-  canRegenerate: boolean;
-  onRegenerate?: () => void;
-}) {
+function CopyButton({ text, className }: { text: string; className?: string }) {
   const [copied, setCopied] = useState(false);
   const copy = async () => {
     try {
-      await navigator.clipboard.writeText(content);
+      await navigator.clipboard.writeText(text);
       setCopied(true);
       setTimeout(() => setCopied(false), 1500);
     } catch {
@@ -158,23 +226,38 @@ function MessageActions({
     }
   };
   return (
+    <button
+      type="button"
+      onClick={copy}
+      title="Copy"
+      className={cn(
+        "h-6 w-6 rounded-md flex items-center justify-center text-muted-foreground hover:text-foreground hover:bg-surface-hover transition-colors",
+        className,
+      )}
+    >
+      {copied ? <Check className="h-3 w-3 text-emerald-400/80" /> : <Copy className="h-3 w-3" />}
+    </button>
+  );
+}
+
+function MessageActions({
+  content, canRegenerate, onRegenerate,
+}: {
+  content: string;
+  canRegenerate: boolean;
+  onRegenerate?: () => void;
+}) {
+  return (
     <div className="flex items-center gap-0.5 shrink-0">
-      <button
-        type="button"
-        onClick={copy}
-        title="Copy"
-        className="h-7 w-7 rounded-md flex items-center justify-center text-muted-foreground hover:text-foreground hover:bg-surface-hover transition-colors"
-      >
-        {copied ? <Check className="h-3.5 w-3.5 text-emerald-400/80" /> : <Copy className="h-3.5 w-3.5" />}
-      </button>
+      <CopyButton text={content} />
       {canRegenerate && (
         <button
           type="button"
           onClick={() => onRegenerate?.()}
           title="Regenerate"
-          className="h-7 w-7 rounded-md flex items-center justify-center text-muted-foreground hover:text-foreground hover:bg-surface-hover transition-colors"
+          className="h-6 w-6 rounded-md flex items-center justify-center text-muted-foreground hover:text-foreground hover:bg-surface-hover transition-colors"
         >
-          <RotateCcw className="h-3.5 w-3.5" />
+          <RotateCcw className="h-3 w-3" />
         </button>
       )}
     </div>
@@ -272,11 +355,13 @@ function ChatTranscript({
   messages,
   onPickSuggestion,
   onRegenerate,
+  onEdit,
   isStreaming,
 }: {
   messages: ChatMessage[];
   onPickSuggestion: (s: string) => void;
   onRegenerate: () => void;
+  onEdit: (index: number, newText: string) => void;
   isStreaming: boolean;
 }) {
   const scrollRef = useRef<HTMLDivElement>(null);
@@ -285,8 +370,11 @@ function ChatTranscript({
     scrollRef.current?.scrollTo({ top: scrollRef.current.scrollHeight, behavior: "smooth" });
   }, [messages]);
 
-  // Index of the last assistant message (only it gets a Regenerate button).
+  // Last assistant message gets always-visible actions + the regenerate button.
   const lastAssistantId = [...messages].reverse().find((m) => m.role === "assistant")?.id;
+  // Only the LAST user message is editable (non-destructive: nothing after it
+  // except possibly the final answer, so editing just re-asks).
+  const lastUserId = [...messages].reverse().find((m) => m.role === "user")?.id;
 
   return (
     <div ref={scrollRef} className="flex-1 min-h-0 overflow-y-auto">
@@ -298,13 +386,16 @@ function ChatTranscript({
         ) : (
           <div className="space-y-8">
             <AnimatePresence initial={false}>
-              {messages.map((m) => (
+              {messages.map((m, i) => (
                 <MessageBlock
                   key={m.id}
                   msg={m}
+                  index={i}
                   isLast={m.id === lastAssistantId}
+                  isLastUser={m.id === lastUserId}
                   isStreaming={isStreaming}
                   onRegenerate={onRegenerate}
+                  onEdit={onEdit}
                 />
               ))}
             </AnimatePresence>
@@ -316,7 +407,7 @@ function ChatTranscript({
 }
 
 export function ChatView() {
-  const { messages, sendMessage, regenerateLast, isStreaming, activeThread, activeThreadId, enqueueFiles } = useMindvault();
+  const { messages, sendMessage, regenerateLast, editMessage, isStreaming, stopStreaming, activeThread, activeThreadId, enqueueFiles } = useMindvault();
   const [input, setInput] = useState("");
   const [staged, setStaged] = useState<File[]>([]);
   const inputRef = useRef<HTMLTextAreaElement>(null);
@@ -362,6 +453,7 @@ export function ChatView() {
         messages={messages}
         onPickSuggestion={(s) => void submit(s)}
         onRegenerate={() => void regenerateLast()}
+        onEdit={(i, text) => void editMessage(i, text)}
         isStreaming={isStreaming}
       />
 
@@ -437,14 +529,26 @@ export function ChatView() {
                   <ChevronDown className="h-3 w-3" />
                 </Button>
               </div>
-              <Button
-                type="submit"
-                size="sm"
-                disabled={(!input.trim() && staged.length === 0) || isStreaming || !activeThreadId}
-                className="h-8 w-8 p-0 bg-primary text-primary-foreground hover:opacity-90 transition-opacity disabled:bg-surface-hover disabled:text-muted-foreground/50 disabled:border disabled:border-border disabled:opacity-100"
-              >
-                {isStreaming ? <Square className="h-3.5 w-3.5" /> : <Send className="h-3.5 w-3.5" />}
-              </Button>
+              {isStreaming ? (
+                <Button
+                  type="button"
+                  size="sm"
+                  onClick={() => stopStreaming()}
+                  title="Stop generating"
+                  className="h-8 w-8 p-0 bg-foreground/90 text-background hover:bg-foreground"
+                >
+                  <Square className="h-3 w-3 fill-current" />
+                </Button>
+              ) : (
+                <Button
+                  type="submit"
+                  size="sm"
+                  disabled={(!input.trim() && staged.length === 0) || !activeThreadId}
+                  className="h-8 w-8 p-0 bg-primary text-primary-foreground hover:opacity-90 transition-opacity disabled:bg-surface-hover disabled:text-muted-foreground/50 disabled:border disabled:border-border disabled:opacity-100"
+                >
+                  <Send className="h-3.5 w-3.5" />
+                </Button>
+              )}
             </div>
           </form>
           <div className="text-center text-[10px] uppercase tracking-[0.18em] text-muted-foreground/60 mt-2">

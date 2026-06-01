@@ -253,6 +253,11 @@ export const deleteThread = async (id: string): Promise<void> => {
 export const listMessages = async (threadId: string): Promise<ApiMessage[]> =>
   (await http<WireMessage[]>(`/api/threads/${threadId}/messages`)).map(mapMessage);
 
+/** Delete the message at `index` (0-based) and everything after it in the thread. */
+export const truncateThreadFrom = async (threadId: string, index: number): Promise<void> => {
+  await http(`/api/threads/${threadId}/messages/from/index:${index}`, { method: "DELETE" });
+};
+
 // ---------------------------------------------------------------------------
 // Documents
 // ---------------------------------------------------------------------------
@@ -309,6 +314,15 @@ export interface ApiSettings {
   embeddingProvider: string;
   cloudEmbeddingModel: string;
   embeddingModel: string;
+  transcriptionProvider: string;
+  cloudTranscriptionModel: string;
+  groqTranscriptionModel: string;
+  hasGroqKey: boolean;
+  groqKeyHint: string;
+  deepgramTranscriptionModel: string;
+  deepgramDiarize: boolean;
+  hasDeepgramKey: boolean;
+  deepgramKeyHint: string;
   ollamaBaseUrl: string;
   embeddingDim: number;
   hasGoogleKey: boolean;
@@ -322,6 +336,15 @@ interface WireSettings {
   embedding_provider: string;
   cloud_embedding_model: string;
   embedding_model: string;
+  transcription_provider: string;
+  cloud_transcription_model: string;
+  groq_transcription_model: string;
+  has_groq_key: boolean;
+  groq_key_hint: string;
+  deepgram_transcription_model: string;
+  deepgram_diarize: boolean;
+  has_deepgram_key: boolean;
+  deepgram_key_hint: string;
   ollama_base_url: string;
   embedding_dim: number;
   has_google_key: boolean;
@@ -335,6 +358,15 @@ const mapSettings = (s: WireSettings): ApiSettings => ({
   embeddingProvider: s.embedding_provider,
   cloudEmbeddingModel: s.cloud_embedding_model,
   embeddingModel: s.embedding_model,
+  transcriptionProvider: s.transcription_provider,
+  cloudTranscriptionModel: s.cloud_transcription_model,
+  groqTranscriptionModel: s.groq_transcription_model,
+  hasGroqKey: s.has_groq_key,
+  groqKeyHint: s.groq_key_hint,
+  deepgramTranscriptionModel: s.deepgram_transcription_model,
+  deepgramDiarize: s.deepgram_diarize,
+  hasDeepgramKey: s.has_deepgram_key,
+  deepgramKeyHint: s.deepgram_key_hint,
   ollamaBaseUrl: s.ollama_base_url,
   embeddingDim: s.embedding_dim,
   hasGoogleKey: s.has_google_key,
@@ -348,6 +380,13 @@ export interface SettingsPatch {
   embedding_provider?: string;
   cloud_embedding_model?: string;
   embedding_model?: string;
+  transcription_provider?: string;
+  groq_transcription_model?: string;
+  groq_api_key?: string;
+  deepgram_transcription_model?: string;
+  deepgram_diarize?: boolean;
+  deepgram_api_key?: string;
+  cloud_transcription_model?: string;
   ollama_base_url?: string;
   embedding_dim?: number;
   google_api_key?: string; // omit to leave unchanged
@@ -366,12 +405,12 @@ export const updateSettings = async (patch: SettingsPatch): Promise<ApiSettings>
 
 export const reembedWorkspace = async (
   workspaceId: string,
-): Promise<{ reembedded: number; failed: number }> => {
-  const r = await http<{ workspace_id: string; reembedded: number; failed: number }>(
+): Promise<{ reembedded: number; failed: number; errors: string[] }> => {
+  const r = await http<{ workspace_id: string; reembedded: number; failed: number; errors?: string[] }>(
     `/api/settings/reembed/${workspaceId}`,
     { method: "POST" },
   );
-  return { reembedded: r.reembedded, failed: r.failed };
+  return { reembedded: r.reembedded, failed: r.failed, errors: r.errors ?? [] };
 };
 
 // ---------------------------------------------------------------------------
