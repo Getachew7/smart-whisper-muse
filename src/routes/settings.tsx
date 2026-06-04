@@ -349,7 +349,7 @@ function SettingsPage() {
               : transcriptionProvider === "GEMINI"
               ? "Audio is transcribed by Gemini (no local RAM cost). Video, or audio over ~14MB, falls back to local."
               : transcriptionProvider === "GROQ"
-              ? "Audio is transcribed by Whisper on Groq — very fast, free tier up to 25MB. Video or larger files fall back to local."
+              ? "Audio is transcribed by Whisper on Groq — very fast and free for files up to ~10MB. Larger files (or video) fall back to local; use Deepgram for big files."
               : "Audio is transcribed by Deepgram — handles large files and labels speakers. Needs the deepgram-sdk package installed. Video falls back to local."}
           </p>
         </section>

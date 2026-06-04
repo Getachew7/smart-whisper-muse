@@ -420,6 +420,9 @@ export const reembedWorkspace = async (
 export type ChatEvent =
   | { type: "sources"; sources: ApiSource[] }
   | { type: "delta"; phase: "thinking" | "answer"; text: string }
+  | { type: "tool_call"; tool: string; args: Record<string, unknown> }
+  | { type: "tool_result"; tool: string; result: string }
+  | { type: "synthesis_step"; stage: string }
   | { type: "done" }
   | { type: "error"; error: string };
 
@@ -433,12 +436,18 @@ export type ChatEvent =
 export async function* streamChat(
   threadId: string,
   message: string,
-  opts?: { topK?: number; signal?: AbortSignal },
+  opts?: { topK?: number; signal?: AbortSignal; agentic?: boolean; deepSynthesis?: boolean },
 ): AsyncGenerator<ChatEvent> {
   const res = await fetch(`${API_URL}/api/chat`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ thread_id: threadId, message, top_k: opts?.topK ?? 4 }),
+    body: JSON.stringify({
+      thread_id: threadId,
+      message,
+      top_k: opts?.topK ?? 4,
+      agentic: opts?.agentic ?? false,
+      deep_synthesis: opts?.deepSynthesis ?? false,
+    }),
     signal: opts?.signal,
   });
 
@@ -475,6 +484,9 @@ export async function* streamChat(
         const raw = JSON.parse(json) as
           | { type: "sources"; sources: WireSource[] }
           | { type: "delta"; phase: "thinking" | "answer"; text: string }
+          | { type: "tool_call"; tool: string; args: Record<string, unknown> }
+          | { type: "tool_result"; tool: string; result: string }
+          | { type: "synthesis_step"; stage: string }
           | { type: "done" }
           | { type: "error"; error: string };
         if (raw.type === "sources") {

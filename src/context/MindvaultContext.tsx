@@ -43,12 +43,20 @@ export interface SourceRef {
   kind: FileKind;
 }
 
+export interface AgentStep {
+  tool: string;
+  args?: Record<string, unknown>;
+  result?: string;
+}
+
 export interface ChatMessage {
   id: string;
   role: "user" | "assistant";
   content: string;
   thinking?: string;
   sources?: SourceRef[];
+  steps?: AgentStep[];
+  synthStage?: string;
   streaming?: boolean;
   createdAt: number;
 }
@@ -96,7 +104,7 @@ interface MindvaultState {
 
   // Active-thread surface — ChatView reads these
   messages: ChatMessage[];
-  sendMessage: (text: string) => Promise<void>;
+  sendMessage: (text: string, agentic?: boolean, deepSynthesis?: boolean) => Promise<void>;
   regenerateLast: () => Promise<void>;
   editMessage: (index: number, newText: string) => Promise<void>;
   clearChat: () => void;
@@ -466,7 +474,7 @@ export function MindvaultProvider({ children }: { children: ReactNode }) {
 
   // -------- Chat: real SSE stream --------------------------------------------
   const sendMessage = useCallback(
-    async (text: string) => {
+    async (text: string, agentic: boolean = false, deepSynthesis: boolean = false) => {
       const threadId = activeThreadId;
       if (!threadId) return;
 
@@ -497,12 +505,45 @@ export function MindvaultProvider({ children }: { children: ReactNode }) {
       streamAbortRef.current = ac;
 
       try {
-        for await (const evt of api.streamChat(threadId, text, { signal: ac.signal })) {
+        for await (const evt of api.streamChat(threadId, text, { signal: ac.signal, agentic, deepSynthesis })) {
           if (evt.type === "sources") {
             const sources: SourceRef[] = evt.sources.map((s) => ({ id: s.id, name: s.name, kind: s.kind }));
             patch((t) => ({
               ...t,
               messages: t.messages.map((m) => (m.id === assistantId ? { ...m, sources } : m)),
+            }));
+          } else if (evt.type === "synthesis_step") {
+            patch((t) => ({
+              ...t,
+              messages: t.messages.map((m) =>
+                m.id === assistantId ? { ...m, synthStage: evt.stage } : m,
+              ),
+            }));
+          } else if (evt.type === "tool_call") {
+            patch((t) => ({
+              ...t,
+              messages: t.messages.map((m) =>
+                m.id === assistantId
+                  ? { ...m, steps: [...(m.steps ?? []), { tool: evt.tool, args: evt.args }] }
+                  : m,
+              ),
+            }));
+          } else if (evt.type === "tool_result") {
+            patch((t) => ({
+              ...t,
+              messages: t.messages.map((m) => {
+                if (m.id !== assistantId) return m;
+                const steps = [...(m.steps ?? [])];
+                // Attach the result to the most recent step for this tool that
+                // doesn't yet have one.
+                for (let i = steps.length - 1; i >= 0; i--) {
+                  if (steps[i].tool === evt.tool && steps[i].result === undefined) {
+                    steps[i] = { ...steps[i], result: evt.result };
+                    break;
+                  }
+                }
+                return { ...m, steps };
+              }),
             }));
           } else if (evt.type === "delta" && evt.phase === "thinking") {
             patch((t) => ({

@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState, FormEvent } from "react";
 import { motion, AnimatePresence } from "framer-motion";
-import { ChevronDown, Send, Paperclip, Cpu, Sparkles, FileText, FileAudio, FileVideo, FileImage, Square, Copy, Check, RotateCcw, X, Pencil } from "lucide-react";
-import { useMindvault, ChatMessage, FileKind } from "@/context/MindvaultContext";
+import { ChevronDown, Send, Paperclip, Cpu, Sparkles, FileText, FileAudio, FileVideo, FileImage, Square, Copy, Check, RotateCcw, X, Pencil, Telescope, Search, BookOpen, ListTree } from "lucide-react";
+import { useMindvault, ChatMessage, FileKind, AgentStep } from "@/context/MindvaultContext";
 import { Accordion, AccordionContent, AccordionItem, AccordionTrigger } from "@/components/ui/accordion";
 import { Markdown } from "@/components/Markdown";
 import { Button } from "@/components/ui/button";
@@ -108,7 +108,10 @@ function MessageBlock({
             </button>
           )}
           <CopyButton text={msg.content} className="opacity-0 group-hover:opacity-100 transition-opacity" />
-          <span className="ml-1 text-[10.5px] text-muted-foreground/70 tabular-nums">{formatTime(msg.createdAt)}</span>
+          <span className={cn(
+            "ml-1 text-[10.5px] text-muted-foreground/70 tabular-nums transition-opacity",
+            isLastUser ? "opacity-100" : "opacity-0 group-hover:opacity-100",
+          )}>{formatTime(msg.createdAt)}</span>
         </div>
       </motion.div>
     );
@@ -121,23 +124,32 @@ function MessageBlock({
       className="group w-full"
     >
       <div className="min-w-0 space-y-3">
-        {msg.thinking && (
-          <Accordion type="single" collapsible className="w-full">
-            <AccordionItem value="thinking" className="border-0 rounded-xl bg-muted/20 px-3">
-              <AccordionTrigger className="text-xs uppercase tracking-[0.16em] text-muted-foreground/80 hover:no-underline py-2.5">
-                <span className="flex items-center gap-2">
-                  <Cpu className="h-3.5 w-3.5 text-muted-foreground/60" />
-                  Thinking Process
-                </span>
-              </AccordionTrigger>
-              <AccordionContent className="pb-3">
-                <pre className="font-mono text-[12px] leading-relaxed text-muted-foreground whitespace-pre-wrap">
+        {(msg.steps && msg.steps.length > 0) || msg.thinking ? (
+          <div className={cn(
+            "space-y-3 transition-opacity",
+            (isLast || msg.streaming) ? "opacity-100" : "opacity-0 group-hover:opacity-100 focus-within:opacity-100",
+          )}>
+            {msg.steps && msg.steps.length > 0 && <AgentTrace steps={msg.steps} live={!!msg.streaming} synthStage={msg.synthStage} />}
+
+            {msg.thinking && (
+              <Accordion type="single" collapsible className="w-full">
+                <AccordionItem value="thinking" className="border-0 rounded-xl bg-muted/20 px-3">
+                  <AccordionTrigger className="text-xs uppercase tracking-[0.16em] text-muted-foreground/80 hover:no-underline py-2.5">
+                    <span className="flex items-center gap-2">
+                      <Cpu className="h-3.5 w-3.5 text-muted-foreground/60" />
+                      Thinking Process
+                    </span>
+                  </AccordionTrigger>
+                  <AccordionContent className="pb-3">
+                    <pre className="font-mono text-[12px] leading-relaxed text-muted-foreground whitespace-pre-wrap">
 {msg.thinking}
-                </pre>
-              </AccordionContent>
-            </AccordionItem>
-          </Accordion>
-        )}
+                    </pre>
+                  </AccordionContent>
+                </AccordionItem>
+              </Accordion>
+            )}
+          </div>
+        ) : null}
 
         {/* While streaming with no answer text yet → Gemini-style three dots */}
         {msg.streaming && !msg.content ? (
@@ -214,6 +226,87 @@ function SourceList({ sources }: { sources: { id: string; name: string; kind: Fi
 }
 
 /* Copy + Regenerate, shown under each finished assistant answer (left side). */
+function stepLabel(s: AgentStep): { Icon: typeof Search; label: string } {
+  if (s.tool === "search_workspace") {
+    const q = (s.args?.query as string) ?? "";
+    return { Icon: Search, label: q ? `Searched “${q}”` : "Searched the vault" };
+  }
+  if (s.tool === "read_document") {
+    return { Icon: BookOpen, label: "Read a document" };
+  }
+  if (s.tool === "list_documents") {
+    return { Icon: ListTree, label: "Listed documents" };
+  }
+  return { Icon: Telescope, label: s.tool };
+}
+
+function AgentTrace({ steps, live, synthStage }: { steps: AgentStep[]; live: boolean; synthStage?: string }) {
+  // Controlled open-state: open while researching, collapse when done — but let
+  // the user expand/collapse manually and respect their choice once they do.
+  const [open, setOpen] = useState<string>(live ? "trace" : "");
+  const [touched, setTouched] = useState(false);
+  useEffect(() => {
+    if (touched) return; // user took control — stop auto-toggling
+    setOpen(live ? "trace" : "");
+  }, [live, touched]);
+
+  const synthLabel = synthStage === "reviewing" ? "Reviewing for accuracy…"
+    : synthStage === "revising" ? "Revising the synthesis…"
+    : null;
+  // Hide steps that errored (e.g. a malformed tool call) — the agent retries
+  // and recovers automatically, so the stumble is invisible plumbing, not a
+  // step worth showing. A still-pending step (no result yet) stays visible.
+  const visible = steps.filter((s) => {
+    if (s.result === undefined) return true; // in-flight
+    return !s.result.trimStart().startsWith("Error:");
+  });
+  if (visible.length === 0 && !live) return null;
+
+  return (
+    <Accordion
+      type="single"
+      collapsible
+      value={open}
+      onValueChange={(v) => { setOpen(v); setTouched(true); }}
+      className="w-full"
+    >
+      <AccordionItem value="trace" className="border-0 rounded-xl bg-primary/5 px-3">
+        <AccordionTrigger className="text-xs uppercase tracking-[0.16em] text-primary/70 hover:no-underline py-2.5">
+          <span className="flex items-center gap-2">
+            <Telescope className="h-3.5 w-3.5" />
+            {live ? "Researching…" : `Researched · ${visible.length} step${visible.length === 1 ? "" : "s"}`}
+          </span>
+        </AccordionTrigger>
+        <AccordionContent className="pb-3">
+          <ol className="space-y-2">
+            {visible.map((s, i) => {
+              const { Icon, label } = stepLabel(s);
+              const pending = s.result === undefined;
+              return (
+                <li key={i} className="flex items-start gap-2 text-[13px]">
+                  <Icon className={cn("h-3.5 w-3.5 mt-0.5 shrink-0", pending ? "text-primary animate-pulse" : "text-muted-foreground")} />
+                  <div className="min-w-0">
+                    <div className="text-foreground/90">{label}</div>
+                    {s.result && (
+                      <div className="text-[12px] text-muted-foreground/70 line-clamp-2 mt-0.5">{s.result}</div>
+                    )}
+                  </div>
+                </li>
+              );
+            })}
+            {live && synthLabel && (
+              <li className="flex items-start gap-2 text-[13px]">
+                <Sparkles className="h-3.5 w-3.5 mt-0.5 shrink-0 text-primary animate-pulse" />
+                <div className="text-foreground/90">{synthLabel}</div>
+              </li>
+            )}
+          </ol>
+        </AccordionContent>
+      </AccordionItem>
+    </Accordion>
+  );
+}
+
 function CopyButton({ text, className }: { text: string; className?: string }) {
   const [copied, setCopied] = useState(false);
   const copy = async () => {
@@ -410,6 +503,8 @@ export function ChatView() {
   const { messages, sendMessage, regenerateLast, editMessage, isStreaming, stopStreaming, activeThread, activeThreadId, enqueueFiles } = useMindvault();
   const [input, setInput] = useState("");
   const [staged, setStaged] = useState<File[]>([]);
+  const [agentic, setAgentic] = useState(false);
+  const [deepSynthesis, setDeepSynthesis] = useState(false);
   const inputRef = useRef<HTMLTextAreaElement>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
 
@@ -436,7 +531,7 @@ export function ChatView() {
     setInput("");
 
     if (hasText) {
-      await sendMessage(text);
+      await sendMessage(text, agentic || deepSynthesis, deepSynthesis);
     }
   };
 
@@ -522,6 +617,42 @@ export function ChatView() {
                 >
                   <Paperclip className="h-3.5 w-3.5" />
                   Attach
+                </Button>
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="sm"
+                  onClick={() => setAgentic((v) => !v)}
+                  title={agentic
+                    ? "Agent mode: the model will search and read your documents before answering"
+                    : "Turn on Agent mode for multi-step research across your documents"}
+                  className={cn(
+                    "h-8 gap-1.5 text-xs transition-colors",
+                    agentic
+                      ? "text-primary bg-primary/10 hover:bg-primary/15"
+                      : "text-muted-foreground hover:text-foreground",
+                  )}
+                >
+                  <Telescope className="h-3.5 w-3.5" />
+                  Agent{agentic ? " · on" : ""}
+                </Button>
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="sm"
+                  onClick={() => setDeepSynthesis((v) => !v)}
+                  title={deepSynthesis
+                    ? "Deep Synthesis: decompose the question, compare sources in a matrix, and self-check before answering (slower, multi-step)"
+                    : "Turn on Deep Synthesis for cross-document analysis — comparing and reconciling multiple documents"}
+                  className={cn(
+                    "h-8 gap-1.5 text-xs transition-colors",
+                    deepSynthesis
+                      ? "text-primary bg-primary/10 hover:bg-primary/15"
+                      : "text-muted-foreground hover:text-foreground",
+                  )}
+                >
+                  <Sparkles className="h-3.5 w-3.5" />
+                  Synthesis{deepSynthesis ? " · on" : ""}
                 </Button>
                 <Button type="button" variant="ghost" size="sm" className="h-8 gap-1.5 text-xs text-muted-foreground">
                   <Cpu className="h-3.5 w-3.5" />
