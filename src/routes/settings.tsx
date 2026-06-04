@@ -84,6 +84,7 @@ function SettingsPage() {
   const [hasDeepgramKey, setHasDeepgramKey] = useState(false);
   const [deepgramHint, setDeepgramHint] = useState("");
   const [deepgramDiarize, setDeepgramDiarize] = useState(true);
+  const [ingestSummary, setIngestSummary] = useState(false);
   const [ollamaUrl, setOllamaUrl] = useState("");
   const [apiKey, setApiKey] = useState(""); // blank = leave unchanged
 
@@ -116,6 +117,7 @@ function SettingsPage() {
         setHasDeepgramKey(s.hasDeepgramKey);
         setDeepgramHint(s.deepgramKeyHint);
         setDeepgramDiarize(s.deepgramDiarize);
+        setIngestSummary(s.ingestSummaryEnabled);
         setOllamaUrl(s.ollamaBaseUrl);
       } catch (e) {
         setLoadError(e instanceof Error ? e.message : String(e));
@@ -141,6 +143,7 @@ function SettingsPage() {
         groq_transcription_model: groqModel,
         deepgram_transcription_model: deepgramModel,
         deepgram_diarize: deepgramDiarize,
+        ingest_summary_enabled: ingestSummary,
         ...(groqKey.trim() ? { groq_api_key: groqKey.trim() } : {}),
         ...(deepgramKey.trim() ? { deepgram_api_key: deepgramKey.trim() } : {}),
         ollama_base_url: ollamaUrl,
@@ -276,6 +279,23 @@ function SettingsPage() {
             </button>
             {reembedMsg && <span className="text-xs text-muted-foreground">{reembedMsg}</span>}
           </div>
+        </section>
+
+        {/* Knowledge / ingestion */}
+        <section className="mt-6 rounded-2xl border border-border bg-card p-6">
+          <h2 className="text-xs uppercase tracking-[0.18em] text-muted-foreground">Knowledge</h2>
+          <Row title="Context-aware chunks" desc="Summarize each document at upload and attach that context to every chunk — improves cross-document synthesis on large knowledge bases">
+            <button
+              type="button"
+              onClick={() => setIngestSummary((v) => !v)}
+              className={`px-3 py-1.5 text-xs font-medium rounded-md border transition ${ingestSummary ? "bg-gradient-violet text-primary-foreground border-transparent" : "border-border text-muted-foreground hover:text-foreground"}`}
+            >
+              {ingestSummary ? "On" : "Off"}
+            </button>
+          </Row>
+          <p className="mt-3 text-xs leading-relaxed text-muted-foreground">
+            When on, each uploaded document is summarized by the language model and that summary travels with every chunk, so retrieved snippets carry their document-level context. Costs one model call per document at upload — worthwhile for large, varied document sets; unnecessary for small ones. Existing documents are unaffected until re-uploaded.
+          </p>
         </section>
 
         {/* Transcription provider */}

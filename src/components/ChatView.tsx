@@ -234,6 +234,10 @@ function stepLabel(s: AgentStep): { Icon: typeof Search; label: string } {
   if (s.tool === "read_document") {
     return { Icon: BookOpen, label: "Read a document" };
   }
+  if (s.tool === "find_all_mentions") {
+    const term = (s.args?.term as string) ?? (s.args?.query as string) ?? "";
+    return { Icon: Search, label: term ? `Found every mention of “${term}”` : "Found all mentions" };
+  }
   if (s.tool === "list_documents") {
     return { Icon: ListTree, label: "Listed documents" };
   }
@@ -253,13 +257,18 @@ function AgentTrace({ steps, live, synthStage }: { steps: AgentStep[]; live: boo
   const synthLabel = synthStage === "reviewing" ? "Reviewing for accuracy…"
     : synthStage === "revising" ? "Revising the synthesis…"
     : null;
-  // Hide steps that errored (e.g. a malformed tool call) — the agent retries
-  // and recovers automatically, so the stumble is invisible plumbing, not a
-  // step worth showing. A still-pending step (no result yet) stays visible.
-  const visible = steps.filter((s) => {
-    if (s.result === undefined) return true; // in-flight
-    return !s.result.trimStart().startsWith("Error:");
+
+  // Hide a step ONLY if it errored AND a later step succeeded (i.e. it was a
+  // malformed call the agent recovered from). Otherwise keep it — we never want
+  // to blank out the whole research trace.
+  const hasLaterSuccess = (idx: number) =>
+    steps.slice(idx + 1).some((s) => s.result !== undefined && !s.result.trimStart().startsWith("Error:"));
+  const visible = steps.filter((s, i) => {
+    const errored = s.result !== undefined && s.result.trimStart().startsWith("Error:");
+    return !(errored && hasLaterSuccess(i));
   });
+  // Only suppress entirely when there is genuinely nothing to show.
+  if (steps.length === 0) return null;
   if (visible.length === 0 && !live) return null;
 
   return (

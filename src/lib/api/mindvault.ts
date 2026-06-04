@@ -321,6 +321,7 @@ export interface ApiSettings {
   groqKeyHint: string;
   deepgramTranscriptionModel: string;
   deepgramDiarize: boolean;
+  ingestSummaryEnabled: boolean;
   hasDeepgramKey: boolean;
   deepgramKeyHint: string;
   ollamaBaseUrl: string;
@@ -343,6 +344,7 @@ interface WireSettings {
   groq_key_hint: string;
   deepgram_transcription_model: string;
   deepgram_diarize: boolean;
+  ingest_summary_enabled: boolean;
   has_deepgram_key: boolean;
   deepgram_key_hint: string;
   ollama_base_url: string;
@@ -365,6 +367,7 @@ const mapSettings = (s: WireSettings): ApiSettings => ({
   groqKeyHint: s.groq_key_hint,
   deepgramTranscriptionModel: s.deepgram_transcription_model,
   deepgramDiarize: s.deepgram_diarize,
+  ingestSummaryEnabled: s.ingest_summary_enabled,
   hasDeepgramKey: s.has_deepgram_key,
   deepgramKeyHint: s.deepgram_key_hint,
   ollamaBaseUrl: s.ollama_base_url,
@@ -385,6 +388,7 @@ export interface SettingsPatch {
   groq_api_key?: string;
   deepgram_transcription_model?: string;
   deepgram_diarize?: boolean;
+  ingest_summary_enabled?: boolean;
   deepgram_api_key?: string;
   cloud_transcription_model?: string;
   ollama_base_url?: string;
