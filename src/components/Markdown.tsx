@@ -45,8 +45,24 @@ type Block =
   | { type: "ol"; items: string[] }
   | { type: "code"; lang: string; lines: string[] }
   | { type: "quote"; lines: string[] }
+  | { type: "table"; headers: string[]; rows: string[][] }
   | { type: "p"; text: string }
   | { type: "hr" };
+
+/* Split a markdown table row "| a | b |" into trimmed cells. */
+function splitTableRow(line: string): string[] {
+  let s = line.trim();
+  if (s.startsWith("|")) s = s.slice(1);
+  if (s.endsWith("|")) s = s.slice(0, -1);
+  // Split on | that isn't escaped as \|
+  return s.split(/(?<!\\)\|/).map((c) => c.replace(/\\\|/g, "|").trim());
+}
+
+/* Is this line a GFM table separator row, e.g. |---|:--:|---| ? */
+function isTableSeparator(line: string): boolean {
+  const cells = splitTableRow(line);
+  return cells.length > 0 && cells.every((c) => /^:?-{1,}:?$/.test(c.replace(/\s/g, "")));
+}
 
 /* ---- group raw lines into blocks ---- */
 function parseBlocks(src: string): Block[] {
@@ -117,6 +133,21 @@ function parseBlocks(src: string): Block[] {
       continue;
     }
 
+    // GFM table: a header row containing '|', immediately followed by a
+    // separator row like |---|---|. Without the separator it's not a table.
+    if (line.includes("|") && i + 1 < lines.length && isTableSeparator(lines[i + 1])) {
+      const headers = splitTableRow(line);
+      i += 2; // consume header + separator
+      const rows: string[][] = [];
+      while (i < lines.length && lines[i].includes("|") && lines[i].trim() !== "") {
+        if (/^\s*```/.test(lines[i])) break;
+        rows.push(splitTableRow(lines[i]));
+        i++;
+      }
+      blocks.push({ type: "table", headers, rows });
+      continue;
+    }
+
     // Paragraph — gather consecutive non-blank, non-special lines
     const para: string[] = [line];
     i++;
@@ -139,18 +170,18 @@ function parseBlocks(src: string): Block[] {
 }
 
 const HEADING_CLASS: Record<number, string> = {
-  1: "text-xl font-semibold mt-5 mb-2 text-foreground",
-  2: "text-lg font-semibold mt-5 mb-2 text-foreground",
-  3: "text-[15px] font-semibold mt-4 mb-1.5 text-foreground",
-  4: "text-[14px] font-semibold mt-3 mb-1 text-foreground",
-  5: "text-[13px] font-semibold mt-3 mb-1 text-foreground",
-  6: "text-[13px] font-semibold mt-3 mb-1 text-muted-foreground",
+  1: "text-[1.35rem] font-semibold mt-6 mb-2.5 tracking-tight text-foreground first:mt-0",
+  2: "text-[1.15rem] font-semibold mt-5 mb-2 tracking-tight text-foreground first:mt-0",
+  3: "text-[1rem] font-semibold mt-4 mb-1.5 text-foreground first:mt-0",
+  4: "text-[0.95rem] font-semibold mt-3.5 mb-1 text-foreground first:mt-0",
+  5: "text-[0.9rem] font-semibold mt-3 mb-1 text-foreground first:mt-0",
+  6: "text-[0.85rem] font-semibold mt-3 mb-1 uppercase tracking-wide text-muted-foreground first:mt-0",
 };
 
 export function Markdown({ content }: { content: string }) {
   const blocks = parseBlocks(content);
   return (
-    <div className="text-[15px] leading-relaxed text-foreground/90 space-y-3">
+    <div className="text-[15px] leading-[1.7] text-foreground/90 space-y-3.5">
       {blocks.map((b, idx) => {
         const key = `b${idx}`;
         switch (b.type) {
@@ -160,25 +191,52 @@ export function Markdown({ content }: { content: string }) {
           }
           case "ul":
             return (
-              <ul key={key} className="list-disc pl-5 space-y-1 marker:text-muted-foreground/60">
-                {b.items.map((it, j) => <li key={`${key}-${j}`}>{renderInline(it, `${key}-${j}`)}</li>)}
+              <ul key={key} className="list-disc pl-6 space-y-1.5 marker:text-muted-foreground/50">
+                {b.items.map((it, j) => <li key={`${key}-${j}`} className="pl-1 leading-[1.65]">{renderInline(it, `${key}-${j}`)}</li>)}
               </ul>
             );
           case "ol":
             return (
-              <ol key={key} className="list-decimal pl-5 space-y-1 marker:text-muted-foreground/60">
-                {b.items.map((it, j) => <li key={`${key}-${j}`}>{renderInline(it, `${key}-${j}`)}</li>)}
+              <ol key={key} className="list-decimal pl-6 space-y-1.5 marker:text-muted-foreground/50">
+                {b.items.map((it, j) => <li key={`${key}-${j}`} className="pl-1 leading-[1.65]">{renderInline(it, `${key}-${j}`)}</li>)}
               </ol>
+            );
+          case "table":
+            return (
+              <div key={key} className="my-3 overflow-x-auto rounded-lg border border-border">
+                <table className="w-full border-collapse text-[14px]">
+                  <thead>
+                    <tr className="border-b border-border bg-muted/40">
+                      {b.headers.map((h, j) => (
+                        <th key={`${key}-h${j}`} className="px-3 py-2 text-left font-semibold text-foreground whitespace-nowrap">
+                          {renderInline(h, `${key}-h${j}`)}
+                        </th>
+                      ))}
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {b.rows.map((row, ri) => (
+                      <tr key={`${key}-r${ri}`} className="border-b border-border/50 last:border-0 even:bg-muted/15">
+                        {row.map((cell, ci) => (
+                          <td key={`${key}-r${ri}c${ci}`} className="px-3 py-2 align-top text-foreground/90">
+                            {renderInline(cell, `${key}-r${ri}c${ci}`)}
+                          </td>
+                        ))}
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
             );
           case "code":
             return (
-              <pre key={key} className="rounded-lg bg-input border border-border p-3 overflow-x-auto text-[13px] font-mono leading-relaxed">
+              <pre key={key} className="rounded-xl bg-[oklch(0.16_0.01_265)] border border-border/70 p-4 overflow-x-auto text-[13px] font-mono leading-[1.6] text-foreground/90">
                 <code>{b.lines.join("\n")}</code>
               </pre>
             );
           case "quote":
             return (
-              <blockquote key={key} className="border-l-2 border-border pl-3 text-muted-foreground italic">
+              <blockquote key={key} className="border-l-[3px] border-primary/40 pl-4 py-0.5 text-muted-foreground italic space-y-1">
                 {b.lines.map((l, j) => <p key={`${key}-${j}`}>{renderInline(l, `${key}-${j}`)}</p>)}
               </blockquote>
             );

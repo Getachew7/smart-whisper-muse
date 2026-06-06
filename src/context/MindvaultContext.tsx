@@ -58,6 +58,7 @@ export interface ChatMessage {
   steps?: AgentStep[];
   synthStage?: string;
   streaming?: boolean;
+  attachments?: string[];
   createdAt: number;
 }
 
@@ -91,6 +92,7 @@ interface MindvaultState {
   uploads: UploadItem[];
   enqueueFiles: (files: File[]) => void;
   deleteDocument: (id: string) => void;
+  refreshDocuments: () => Promise<void>;
 
   // Thread management
   threads: Thread[];
@@ -104,7 +106,7 @@ interface MindvaultState {
 
   // Active-thread surface — ChatView reads these
   messages: ChatMessage[];
-  sendMessage: (text: string, agentic?: boolean, deepSynthesis?: boolean) => Promise<void>;
+  sendMessage: (text: string, agentic?: boolean, deepSynthesis?: boolean, inlineAttachments?: api.InlineAttachment[]) => Promise<void>;
   regenerateLast: () => Promise<void>;
   editMessage: (index: number, newText: string) => Promise<void>;
   clearChat: () => void;
@@ -472,14 +474,31 @@ export function MindvaultProvider({ children }: { children: ReactNode }) {
     api.deleteDocument(id).catch((e) => setBackendError(messageOf(e)));
   }, []);
 
+  // Refresh the document list for the active workspace (e.g. after an inline
+  // attachment is saved to the vault at send time, so it appears without a
+  // manual page refresh). Polls briefly since ingest finishes asynchronously.
+  const refreshDocuments = useCallback(async () => {
+    const wsId = activeWorkspaceId;
+    if (!wsId) return;
+    try {
+      const fresh = await api.listDocuments(wsId);
+      setDocuments(fresh.map((d) => ({
+        id: d.id, name: d.name, kind: d.kind, category: d.category,
+        summary: d.summary, addedAt: d.addedAt, size: d.size,
+      })));
+    } catch { /* ignore */ }
+  }, [activeWorkspaceId]);
+
   // -------- Chat: real SSE stream --------------------------------------------
   const sendMessage = useCallback(
-    async (text: string, agentic: boolean = false, deepSynthesis: boolean = false) => {
+    async (text: string, agentic: boolean = false, deepSynthesis: boolean = false,
+           inlineAttachments: api.InlineAttachment[] = []) => {
       const threadId = activeThreadId;
       if (!threadId) return;
 
       const userMsg: ChatMessage = {
         id: uid(), role: "user", content: text, createdAt: Date.now(),
+        attachments: inlineAttachments.map((a) => a.filename),
       };
       const assistantId = uid();
       const assistantMsg: ChatMessage = {
@@ -505,7 +524,7 @@ export function MindvaultProvider({ children }: { children: ReactNode }) {
       streamAbortRef.current = ac;
 
       try {
-        for await (const evt of api.streamChat(threadId, text, { signal: ac.signal, agentic, deepSynthesis })) {
+        for await (const evt of api.streamChat(threadId, text, { signal: ac.signal, agentic, deepSynthesis, inlineAttachments })) {
           if (evt.type === "sources") {
             const sources: SourceRef[] = evt.sources.map((s) => ({ id: s.id, name: s.name, kind: s.kind }));
             patch((t) => ({
@@ -701,6 +720,7 @@ export function MindvaultProvider({ children }: { children: ReactNode }) {
         uploads,
         enqueueFiles,
         deleteDocument,
+        refreshDocuments,
         threads,
         workspaceThreads,
         activeThread,

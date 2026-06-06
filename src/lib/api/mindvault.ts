@@ -437,10 +437,51 @@ export type ChatEvent =
  *
  *   for await (const evt of streamChat(threadId, message)) { ... }
  */
+export interface InlineAttachment {
+  filename: string;
+  text: string;
+  fullText?: string;
+  truncated?: boolean;
+  kind?: string;
+}
+
+export async function extractInline(file: File): Promise<InlineAttachment> {
+  const form = new FormData();
+  form.append("file", file);
+  const res = await fetch(`${API_URL}/api/chat/extract-inline`, {
+    method: "POST",
+    body: form,
+  });
+  if (!res.ok) {
+    let detail = `${res.status} ${res.statusText}`;
+    try {
+      const body = await res.json();
+      if (body?.detail) detail = String(body.detail);
+    } catch { /* ignore */ }
+    throw new Error(detail);
+  }
+  const d = await res.json();
+  return { filename: d.filename, text: d.text, fullText: d.full_text, truncated: d.truncated, kind: d.kind };
+}
+
+/** Persist an already-extracted attachment to the workspace (no re-extraction). */
+export async function saveDocumentFromText(
+  workspaceId: string, filename: string, text: string, kind: string,
+): Promise<{ id: string; status: string }> {
+  const form = new FormData();
+  form.append("workspace_id", workspaceId);
+  form.append("filename", filename);
+  form.append("text", text);
+  form.append("kind", kind);
+  const res = await fetch(`${API_URL}/api/documents/from-text`, { method: "POST", body: form });
+  if (!res.ok) throw new Error(`Save failed: ${res.status}`);
+  return res.json();
+}
+
 export async function* streamChat(
   threadId: string,
   message: string,
-  opts?: { topK?: number; signal?: AbortSignal; agentic?: boolean; deepSynthesis?: boolean },
+  opts?: { topK?: number; signal?: AbortSignal; agentic?: boolean; deepSynthesis?: boolean; inlineAttachments?: InlineAttachment[] },
 ): AsyncGenerator<ChatEvent> {
   const res = await fetch(`${API_URL}/api/chat`, {
     method: "POST",
@@ -451,6 +492,7 @@ export async function* streamChat(
       top_k: opts?.topK ?? 4,
       agentic: opts?.agentic ?? false,
       deep_synthesis: opts?.deepSynthesis ?? false,
+      inline_attachments: opts?.inlineAttachments ?? [],
     }),
     signal: opts?.signal,
   });
