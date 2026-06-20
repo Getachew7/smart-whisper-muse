@@ -11,6 +11,29 @@
 import { API_URL } from "@/lib/config";
 import type { FileKind } from "@/context/MindvaultContext";
 
+// Render a FastAPI error `detail` (a string, or a 422 array of {loc, msg}) as a
+// readable single line — never String(obj) -> "[object Object]".
+function formatErrorDetail(detail: unknown): string {
+  if (typeof detail === "string") return detail;
+  if (Array.isArray(detail)) {
+    return detail
+      .map((e) => {
+        const loc = Array.isArray((e as { loc?: unknown[] })?.loc)
+          ? (e as { loc: unknown[] }).loc.filter((part) => part !== "body").join(".")
+          : "";
+        const msg = (e as { msg?: string })?.msg ?? "invalid";
+        return `${loc || "request body"}: ${msg}`;
+      })
+      .join("; ");
+  }
+  try {
+    return JSON.stringify(detail);
+  } catch {
+    return String(detail);
+  }
+}
+
+
 // ---------------------------------------------------------------------------
 // Backend wire types (snake_case, as FastAPI returns them)
 // ---------------------------------------------------------------------------
@@ -25,6 +48,7 @@ interface WireWorkspace {
   updated_at: string;
   thread_count: number;
   document_count: number;
+  starred: boolean;
 }
 
 interface WireThread {
@@ -34,6 +58,7 @@ interface WireThread {
   created_at: string;
   updated_at: string;
   message_count: number;
+  starred: boolean;
 }
 
 interface WireMessage {
@@ -42,12 +67,16 @@ interface WireMessage {
   role: "user" | "assistant" | "system";
   content: string;
   sources: WireSource[] | null;
+  provenance?: { claims: ProvenanceClaim[]; summary: ProvenanceSummary } | null;
   created_at: string;
 }
 
 interface WireSource {
   filename: string;
   document_id: string;
+  references?: number;
+  read_in_full?: boolean;
+  chunks?: { text: string; score?: number | null; chunk_index?: number | null }[];
 }
 
 interface WireDocument {
@@ -61,6 +90,8 @@ interface WireDocument {
   status: string;
   chunk_count: number;
   created_at: string;
+  folder?: string | null;
+  duplicate_of?: string | null;
 }
 
 // ---------------------------------------------------------------------------
@@ -75,6 +106,7 @@ export interface ApiWorkspace {
   chatMode: string;
   threadCount: number;
   documentCount: number;
+  starred: boolean;
 }
 
 export interface ApiThread {
@@ -84,12 +116,16 @@ export interface ApiThread {
   createdAt: number;
   updatedAt: number;
   messageCount: number;
+  starred: boolean;
 }
 
 export interface ApiSource {
   id: string;   // document_id
   name: string; // filename
   kind: FileKind;
+  references?: number;
+  readInFull?: boolean;
+  chunks?: { text: string; score?: number | null; chunkIndex?: number | null }[];
 }
 
 export interface ApiMessage {
@@ -97,6 +133,7 @@ export interface ApiMessage {
   role: "user" | "assistant";
   content: string;
   sources?: ApiSource[];
+  provenance?: { claims: ProvenanceClaim[]; summary: ProvenanceSummary };
   createdAt: number;
 }
 
@@ -111,6 +148,8 @@ export interface ApiDocument {
   status: string;
   chunkCount: number;
   addedAt: number;
+  folder: string | null;
+  duplicateOf?: string | null;
 }
 
 // ---------------------------------------------------------------------------
@@ -133,6 +172,7 @@ const mapWorkspace = (w: WireWorkspace): ApiWorkspace => ({
   chatMode: w.chat_mode,
   threadCount: w.thread_count,
   documentCount: w.document_count,
+  starred: w.starred,
 });
 
 const mapThread = (t: WireThread): ApiThread => ({
@@ -142,12 +182,25 @@ const mapThread = (t: WireThread): ApiThread => ({
   createdAt: ms(t.created_at),
   updatedAt: ms(t.updated_at),
   messageCount: t.message_count,
+  starred: t.starred,
 });
+
+const kindFromFilename = (name: string): FileKind => {
+  const ext = name.toLowerCase().split(".").pop() ?? "";
+  if (["mp3", "wav", "m4a"].includes(ext)) return "audio";
+  if (["mp4", "mov", "mkv", "avi"].includes(ext)) return "video";
+  if (["png", "jpg", "jpeg", "webp", "gif"].includes(ext)) return "image";
+  if (ext === "pdf") return "pdf";
+  return "text";
+};
 
 const mapSource = (s: WireSource): ApiSource => ({
   id: s.document_id,
   name: s.filename,
-  kind: "text", // backend source refs don't carry kind; default is fine for the chip
+  kind: kindFromFilename(s.filename),
+  references: s.references,
+  readInFull: s.read_in_full,
+  chunks: s.chunks?.map((c) => ({ text: c.text, score: c.score, chunkIndex: c.chunk_index })),
 });
 
 const mapMessage = (m: WireMessage): ApiMessage => ({
@@ -155,6 +208,7 @@ const mapMessage = (m: WireMessage): ApiMessage => ({
   role: m.role === "assistant" ? "assistant" : "user",
   content: m.content,
   sources: m.sources ? m.sources.map(mapSource) : undefined,
+  provenance: m.provenance ?? undefined,
   createdAt: ms(m.created_at),
 });
 
@@ -169,6 +223,8 @@ const mapDocument = (d: WireDocument): ApiDocument => ({
   status: d.status,
   chunkCount: d.chunk_count,
   addedAt: ms(d.created_at),
+  folder: d.folder ?? null,
+  duplicateOf: d.duplicate_of ?? null,
 });
 
 // ---------------------------------------------------------------------------
@@ -184,7 +240,7 @@ async function http<T>(path: string, init?: RequestInit): Promise<T> {
     let detail = `${res.status} ${res.statusText}`;
     try {
       const body = await res.json();
-      if (body?.detail) detail = typeof body.detail === "string" ? body.detail : JSON.stringify(body.detail);
+      if (body?.detail) detail = formatErrorDetail(body.detail);
     } catch {
       /* non-JSON error body */
     }
@@ -218,6 +274,14 @@ export const deleteWorkspace = async (id: string): Promise<void> => {
   await http(`/api/workspaces/${id}`, { method: "DELETE" });
 };
 
+export const setWorkspaceStarred = async (id: string, starred: boolean): Promise<ApiWorkspace> =>
+  mapWorkspace(
+    await http<WireWorkspace>(`/api/workspaces/${id}`, {
+      method: "PATCH",
+      body: JSON.stringify({ starred }),
+    }),
+  );
+
 // ---------------------------------------------------------------------------
 // Threads
 // ---------------------------------------------------------------------------
@@ -246,6 +310,14 @@ export const renameThread = async (id: string, title: string): Promise<ApiThread
     }),
   );
 
+export const setThreadStarred = async (id: string, starred: boolean): Promise<ApiThread> =>
+  mapThread(
+    await http<WireThread>(`/api/threads/${id}`, {
+      method: "PATCH",
+      body: JSON.stringify({ starred }),
+    }),
+  );
+
 export const deleteThread = async (id: string): Promise<void> => {
   await http(`/api/threads/${id}`, { method: "DELETE" });
 };
@@ -267,6 +339,45 @@ export const listDocuments = async (workspaceId: string): Promise<ApiDocument[]>
     mapDocument,
   );
 
+export interface AnalyticsData {
+  totalAnswers: number;
+  groundedAnswers: number;
+  unbackedAnswers: number;
+  groundingRate: number; // 0..1
+  documentCount: number;
+  topCited: { documentId: string; filename: string; answers: number }[];
+  neverCited: { documentId: string; filename: string }[];
+  answersPerDay: { date: string; count: number }[];
+}
+
+interface WireAnalytics {
+  total_answers: number;
+  grounded_answers: number;
+  unbacked_answers: number;
+  grounding_rate: number;
+  document_count: number;
+  top_cited: { document_id: string; filename: string; answers: number }[];
+  never_cited: { document_id: string; filename: string }[];
+  answers_per_day: { date: string; count: number }[];
+}
+
+/** Workspace-wide trust + usage metrics (grounding, citations, coverage, trend). */
+export const getAnalytics = async (workspaceId: string): Promise<AnalyticsData> => {
+  const d = await http<WireAnalytics>(
+    `/api/documents/analytics?workspace_id=${encodeURIComponent(workspaceId)}`,
+  );
+  return {
+    totalAnswers: d.total_answers,
+    groundedAnswers: d.grounded_answers,
+    unbackedAnswers: d.unbacked_answers,
+    groundingRate: d.grounding_rate,
+    documentCount: d.document_count,
+    topCited: d.top_cited.map((x) => ({ documentId: x.document_id, filename: x.filename, answers: x.answers })),
+    neverCited: d.never_cited.map((x) => ({ documentId: x.document_id, filename: x.filename })),
+    answersPerDay: d.answers_per_day.map((x) => ({ date: x.date, count: x.count })),
+  };
+};
+
 export const getDocumentStatus = async (
   documentId: string,
 ): Promise<{ id: string; status: string; chunkCount: number } | { notFound: true }> => {
@@ -279,6 +390,63 @@ export const getDocumentStatus = async (
 
 export const deleteDocument = async (id: string): Promise<void> => {
   await http(`/api/documents/${id}`, { method: "DELETE" });
+};
+
+// File a document into a folder (folder name) or unfile it (null). Folders are
+// implicit — naming a new one here creates it; emptying the last doc removes it.
+export const setDocumentFolder = async (
+  id: string,
+  folder: string | null,
+): Promise<ApiDocument> =>
+  mapDocument(
+    await http<WireDocument>(`/api/documents/${encodeURIComponent(id)}`, {
+      method: "PATCH",
+      body: JSON.stringify({ folder }),
+    }),
+  );
+
+// Move many documents into a folder (or unfile them) in one atomic request.
+export const moveDocuments = async (
+  ids: string[],
+  folder: string | null,
+): Promise<{ moved: number; folder: string | null }> =>
+  http<{ moved: number; folder: string | null }>(`/api/documents/batch/move`, {
+    method: "POST",
+    body: JSON.stringify({ ids, folder }),
+  });
+
+// Delete many documents (and their vector chunks) in one request.
+export const deleteDocuments = async (
+  ids: string[],
+): Promise<{ deleted: number }> =>
+  http<{ deleted: number }>(`/api/documents/batch/delete`, {
+    method: "POST",
+    body: JSON.stringify({ ids }),
+  });
+
+// Full text of a document, as ordered chunks, for the in-context reader.
+export interface DocChunk {
+  chunkIndex: number;
+  text: string;
+}
+export interface DocText {
+  documentId: string;
+  filename: string;
+  chunks: DocChunk[];
+}
+interface WireDocText {
+  document_id: string;
+  filename: string;
+  chunks: { chunk_index: number; text: string }[];
+}
+
+export const getDocumentText = async (documentId: string): Promise<DocText> => {
+  const d = await http<WireDocText>(`/api/documents/${encodeURIComponent(documentId)}/text`);
+  return {
+    documentId: d.document_id,
+    filename: d.filename,
+    chunks: (d.chunks ?? []).map((c) => ({ chunkIndex: c.chunk_index, text: c.text })),
+  };
 };
 
 /** Upload a file to a workspace. Returns the (initially 'queued') document. */
@@ -294,7 +462,7 @@ export const uploadDocument = async (
     let detail = `${res.status} ${res.statusText}`;
     try {
       const body = await res.json();
-      if (body?.detail) detail = String(body.detail);
+      if (body?.detail) detail = formatErrorDetail(body.detail);
     } catch {
       /* ignore */
     }
@@ -311,6 +479,14 @@ export interface ApiSettings {
   llmProvider: string;
   cloudModel: string;
   localModel: string;
+  cerebrasModel: string;
+  cerebrasBaseUrl: string;
+  hasCerebrasKey: boolean;
+  cerebrasKeyHint: string;
+  customModel: string;
+  customBaseUrl: string;
+  hasCustomKey: boolean;
+  customKeyHint: string;
   embeddingProvider: string;
   cloudEmbeddingModel: string;
   embeddingModel: string;
@@ -326,6 +502,10 @@ export interface ApiSettings {
   deepgramKeyHint: string;
   ollamaBaseUrl: string;
   embeddingDim: number;
+  cloudContextChars: number;
+  cerebrasContextChars: number;
+  customContextChars: number;
+  localContextChars: number;
   hasGoogleKey: boolean;
   googleKeyHint: string;
 }
@@ -334,6 +514,14 @@ interface WireSettings {
   llm_provider: string;
   cloud_model: string;
   local_model: string;
+  cerebras_model: string;
+  cerebras_base_url: string;
+  has_cerebras_key: boolean;
+  cerebras_key_hint: string;
+  custom_model: string;
+  custom_base_url: string;
+  has_custom_key: boolean;
+  custom_key_hint: string;
   embedding_provider: string;
   cloud_embedding_model: string;
   embedding_model: string;
@@ -349,6 +537,10 @@ interface WireSettings {
   deepgram_key_hint: string;
   ollama_base_url: string;
   embedding_dim: number;
+  cloud_context_chars: number;
+  cerebras_context_chars: number;
+  custom_context_chars: number;
+  local_context_chars: number;
   has_google_key: boolean;
   google_key_hint: string;
 }
@@ -357,6 +549,14 @@ const mapSettings = (s: WireSettings): ApiSettings => ({
   llmProvider: s.llm_provider,
   cloudModel: s.cloud_model,
   localModel: s.local_model,
+  cerebrasModel: s.cerebras_model,
+  cerebrasBaseUrl: s.cerebras_base_url,
+  hasCerebrasKey: s.has_cerebras_key,
+  cerebrasKeyHint: s.cerebras_key_hint,
+  customModel: s.custom_model,
+  customBaseUrl: s.custom_base_url,
+  hasCustomKey: s.has_custom_key,
+  customKeyHint: s.custom_key_hint,
   embeddingProvider: s.embedding_provider,
   cloudEmbeddingModel: s.cloud_embedding_model,
   embeddingModel: s.embedding_model,
@@ -372,6 +572,10 @@ const mapSettings = (s: WireSettings): ApiSettings => ({
   deepgramKeyHint: s.deepgram_key_hint,
   ollamaBaseUrl: s.ollama_base_url,
   embeddingDim: s.embedding_dim,
+  cloudContextChars: s.cloud_context_chars,
+  cerebrasContextChars: s.cerebras_context_chars,
+  customContextChars: s.custom_context_chars,
+  localContextChars: s.local_context_chars,
   hasGoogleKey: s.has_google_key,
   googleKeyHint: s.google_key_hint,
 });
@@ -380,6 +584,12 @@ export interface SettingsPatch {
   llm_provider?: string;
   cloud_model?: string;
   local_model?: string;
+  cerebras_model?: string;
+  cerebras_base_url?: string;
+  cerebras_api_key?: string; // omit to leave unchanged
+  custom_model?: string;
+  custom_base_url?: string;
+  custom_api_key?: string; // omit to leave unchanged
   embedding_provider?: string;
   cloud_embedding_model?: string;
   embedding_model?: string;
@@ -393,11 +603,36 @@ export interface SettingsPatch {
   cloud_transcription_model?: string;
   ollama_base_url?: string;
   embedding_dim?: number;
+  cloud_context_chars?: number;
+  cerebras_context_chars?: number;
+  custom_context_chars?: number;
+  local_context_chars?: number;
   google_api_key?: string; // omit to leave unchanged
 }
 
 export const getSettings = async (): Promise<ApiSettings> =>
   mapSettings(await http<WireSettings>("/api/settings"));
+
+/** Human-readable label for the active LLM provider (for the header status). */
+export function llmLabel(s: ApiSettings): { provider: string; detail: string; model: string; isLocal: boolean } {
+  const p = (s.llmProvider || "").toUpperCase();
+  if (p === "CEREBRAS") {
+    const model = s.cerebrasModel;
+    return { isLocal: false, provider: "Cerebras", detail: model || "cerebras", model: model || "cerebras model" };
+  }
+  if (p === "CUSTOM") {
+    const host = (s.customBaseUrl || "").replace(/^https?:\/\//, "").replace(/\/.*$/, "");
+    return { isLocal: false, provider: "Custom", detail: host || "custom endpoint", model: s.customModel || "custom model" };
+  }
+  const isLocal = p === "LOCAL";
+  const model = isLocal ? s.localModel : s.cloudModel;
+  return {
+    isLocal,
+    provider: isLocal ? "Ollama" : "Google",
+    detail: isLocal ? (s.ollamaBaseUrl || "").replace(/^https?:\/\//, "") || "local" : model || "cloud",
+    model: model || (isLocal ? "local model" : "cloud model"),
+  };
+}
 
 export const updateSettings = async (patch: SettingsPatch): Promise<ApiSettings> =>
   mapSettings(
@@ -421,12 +656,28 @@ export const reembedWorkspace = async (
 // Chat (SSE streaming)
 // ---------------------------------------------------------------------------
 
+export interface ProvenanceClaim {
+  claim: string;
+  source: string;       // supporting document filename ("" if none)
+  excerpt: string;      // the supporting clause within that document
+  confidence: number;   // 0..1
+  grounded: boolean;    // false => flagged as unsupported
+}
+
+export interface ProvenanceSummary {
+  claims: number;
+  grounded: number;
+  flagged: number;
+  all_grounded: boolean;
+}
+
 export type ChatEvent =
   | { type: "sources"; sources: ApiSource[] }
   | { type: "delta"; phase: "thinking" | "answer"; text: string }
   | { type: "tool_call"; tool: string; args: Record<string, unknown> }
   | { type: "tool_result"; tool: string; result: string }
   | { type: "synthesis_step"; stage: string }
+  | { type: "provenance"; claims: ProvenanceClaim[]; summary: ProvenanceSummary }
   | { type: "done" }
   | { type: "error"; error: string };
 
@@ -456,7 +707,7 @@ export async function extractInline(file: File): Promise<InlineAttachment> {
     let detail = `${res.status} ${res.statusText}`;
     try {
       const body = await res.json();
-      if (body?.detail) detail = String(body.detail);
+      if (body?.detail) detail = formatErrorDetail(body.detail);
     } catch { /* ignore */ }
     throw new Error(detail);
   }
@@ -501,7 +752,7 @@ export async function* streamChat(
     let detail = `${res.status} ${res.statusText}`;
     try {
       const body = await res.json();
-      if (body?.detail) detail = String(body.detail);
+      if (body?.detail) detail = formatErrorDetail(body.detail);
     } catch {
       /* ignore */
     }
@@ -533,6 +784,7 @@ export async function* streamChat(
           | { type: "tool_call"; tool: string; args: Record<string, unknown> }
           | { type: "tool_result"; tool: string; result: string }
           | { type: "synthesis_step"; stage: string }
+          | { type: "provenance"; claims: ProvenanceClaim[]; summary: ProvenanceSummary }
           | { type: "done" }
           | { type: "error"; error: string };
         if (raw.type === "sources") {

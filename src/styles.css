@@ -6,6 +6,7 @@
 
 @theme inline {
   --font-sans: "Inter", ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  --font-serif: "Source Serif 4", ui-serif, Georgia, "Times New Roman", serif;
   --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
 
   --radius-sm: calc(var(--radius) - 4px);
@@ -38,6 +39,12 @@
   --color-surface: var(--surface);
   --color-surface-hover: var(--surface-hover);
 
+  /* Muted functional semantics — grounded source + caution */
+  --color-source: var(--source);
+  --color-source-foreground: var(--source-foreground);
+  --color-caution: var(--caution);
+  --color-caution-foreground: var(--caution-foreground);
+
   --color-sidebar: var(--sidebar);
   --color-sidebar-foreground: var(--sidebar-foreground);
   --color-sidebar-primary: var(--sidebar-primary);
@@ -48,56 +55,118 @@
   --color-sidebar-ring: var(--sidebar-ring);
 }
 
-/* Dark by default — warm charcoal + coral, Claude-like calm monochrome */
+/* ============================================================
+   LIGHT — warm paper + clay (default).
+   Calm monochrome: neutrals carry the UI, clay is the only
+   interactive accent, and color appears ONLY to signal meaning
+   (grounded source / caution / error). Everything else is paper & ink.
+   ============================================================ */
 :root {
   --radius: 0.75rem;
 
-  /* Warm charcoal backgrounds (#222–#2A2A2A range) */
-  --background: oklch(0.245 0.004 60);
-  --foreground: oklch(0.92 0.004 70);        /* soft white #E3E3E3 */
+  --background: #f1efe8;            /* warm paper */
+  --foreground: #2c2c2a;           /* ink */
 
-  --surface: oklch(0.275 0.004 60);
-  --surface-hover: oklch(0.315 0.005 60);
+  --surface: #ffffff;
+  --surface-hover: #eceae1;
 
-  --card: oklch(0.275 0.004 60);
-  --card-foreground: oklch(0.92 0.004 70);
-  --popover: oklch(0.225 0.004 60);          /* slightly darker than bg for menus */
-  --popover-foreground: oklch(0.92 0.004 70);
+  --card: #ffffff;
+  --card-foreground: #2c2c2a;
+  --popover: #ffffff;
+  --popover-foreground: #2c2c2a;
 
-  /* Coral / terracotta accent (#D97756, muted) — reserved for the brand star, used almost nowhere else */
-  --primary: oklch(0.64 0.10 45);
-  --primary-foreground: oklch(0.99 0 0);
-  --violet: oklch(0.64 0.10 45);
-  --violet-glow: oklch(0.68 0.09 48);
+  /* Clay accent — interactive only. A touch deeper than the #d85a30
+     display tone so white button text clears WCAG AA (4.6:1). */
+  --primary: #c2531e;
+  --primary-foreground: #ffffff;
+  --violet: #c2531e;               /* legacy alias kept = clay */
+  --violet-glow: #d26a38;
 
-  --secondary: oklch(0.31 0.004 60);
-  --secondary-foreground: oklch(0.92 0.004 70);
-  --muted: oklch(0.30 0.004 60);
-  --muted-foreground: oklch(0.66 0.006 65);
-  --accent: oklch(0.32 0.01 50);
-  --accent-foreground: oklch(0.92 0.004 70);
-  --destructive: oklch(0.60 0.20 25);
-  --destructive-foreground: oklch(0.99 0 0);
+  --secondary: #e7e5dc;
+  --secondary-foreground: #2c2c2a;
+  --muted: #eceae1;
+  --muted-foreground: #5f5e5a;     /* warm muted gray (5.6:1) */
+  --accent: #e7e5dc;               /* subtle neutral hover — NOT the brand accent */
+  --accent-foreground: #2c2c2a;
+  --destructive: #a0503f;          /* muted brick */
+  --destructive-foreground: #ffffff;
 
-  --border: oklch(0.33 0.004 60);
-  --input: oklch(0.205 0.004 60);            /* off-black input #1A1A1A */
-  --ring: oklch(0.67 0.13 45);
+  --border: #d3d1c7;
+  --input: #d3d1c7;
+  --ring: #c2531e;
 
-  /* Sidebar: a touch darker than the main canvas */
-  --sidebar: oklch(0.215 0.004 60);
-  --sidebar-foreground: oklch(0.86 0.005 70);
-  --sidebar-primary: oklch(0.67 0.13 45);
-  --sidebar-primary-foreground: oklch(0.99 0 0);
-  --sidebar-accent: oklch(0.30 0.005 60);
-  --sidebar-accent-foreground: oklch(0.92 0.004 70);
-  --sidebar-border: oklch(0.30 0.004 60);
-  --sidebar-ring: oklch(0.67 0.13 45);
+  /* Muted semantics */
+  --source: #e8ebe0;               /* pale sage chip fill */
+  --source-foreground: #515e3e;    /* olive text / icon */
+  --caution: #f1e9d8;              /* pale sand band fill */
+  --caution-foreground: #6e5a2f;   /* bronze text */
 
-  /* Coral gradient — subtle, only for the few accent surfaces */
-  --gradient-violet: linear-gradient(135deg, oklch(0.67 0.13 45), oklch(0.70 0.12 55));
-  --gradient-surface: linear-gradient(180deg, oklch(0.275 0.004 60), oklch(0.245 0.004 60));
-  --shadow-glow: 0 0 32px -12px oklch(0.67 0.13 45 / 0.30);
-  --shadow-elegant: 0 10px 40px -12px oklch(0 0 0 / 0.55);
+  --sidebar: #eceae1;
+  --sidebar-foreground: #2c2c2a;
+  --sidebar-primary: #c2531e;
+  --sidebar-primary-foreground: #ffffff;
+  --sidebar-accent: #e2e0d6;
+  --sidebar-accent-foreground: #2c2c2a;
+  --sidebar-border: #d3d1c7;
+  --sidebar-ring: #c2531e;
+
+  --gradient-violet: linear-gradient(135deg, #c2531e, #d26a38);
+  --gradient-surface: linear-gradient(180deg, #ffffff, #f1efe8);
+  --shadow-glow: 0 0 32px -12px rgb(194 83 30 / 0.22);
+  --shadow-elegant: 0 10px 40px -12px rgb(44 44 42 / 0.12);
+}
+
+/* ============================================================
+   DARK — warm charcoal + clay (toggle). Same system, inverted.
+   ============================================================ */
+.dark {
+  --background: #232220;
+  --foreground: #e8e6df;
+
+  --surface: #2b2a27;
+  --surface-hover: #34322e;
+
+  --card: #2b2a27;
+  --card-foreground: #e8e6df;
+  --popover: #1f1e1c;
+  --popover-foreground: #e8e6df;
+
+  --primary: #cb5730;
+  --primary-foreground: #ffffff;
+  --violet: #cb5730;
+  --violet-glow: #db7048;
+
+  --secondary: #312f2c;
+  --secondary-foreground: #e8e6df;
+  --muted: #2f2d2a;
+  --muted-foreground: #a8a59d;
+  --accent: #34322e;
+  --accent-foreground: #e8e6df;
+  --destructive: #c15a47;
+  --destructive-foreground: #ffffff;
+
+  --border: #3a3834;
+  --input: #1c1b19;
+  --ring: #cb5730;
+
+  --source: #2e3626;
+  --source-foreground: #b6c49e;
+  --caution: #38301f;
+  --caution-foreground: #d8c188;
+
+  --sidebar: #1f1e1c;
+  --sidebar-foreground: #dad8d1;
+  --sidebar-primary: #cb5730;
+  --sidebar-primary-foreground: #ffffff;
+  --sidebar-accent: #2e2c29;
+  --sidebar-accent-foreground: #e8e6df;
+  --sidebar-border: #2e2c29;
+  --sidebar-ring: #cb5730;
+
+  --gradient-violet: linear-gradient(135deg, #cb5730, #db7048);
+  --gradient-surface: linear-gradient(180deg, #2b2a27, #232220);
+  --shadow-glow: 0 0 32px -12px rgb(203 87 48 / 0.30);
+  --shadow-elegant: 0 10px 40px -12px rgb(0 0 0 / 0.55);
 }
 
 @layer base {
@@ -111,15 +180,15 @@
     -webkit-font-smoothing: antialiased;
   }
 
-  /* Custom scrollbars */
+  /* Custom scrollbars — token-driven so they adapt to both themes */
   ::-webkit-scrollbar { width: 10px; height: 10px; }
   ::-webkit-scrollbar-track { background: transparent; }
   ::-webkit-scrollbar-thumb {
-    background: oklch(0.30 0.014 264);
+    background: var(--color-border);
     border-radius: 8px;
     border: 2px solid var(--color-background);
   }
-  ::-webkit-scrollbar-thumb:hover { background: oklch(0.40 0.02 270); }
+  ::-webkit-scrollbar-thumb:hover { background: var(--color-muted-foreground); }
 }
 
 @layer utilities {
@@ -133,13 +202,14 @@
     background-clip: text;
     color: transparent;
   }
+  /* Frosted surface — adapts to the active theme's surface color */
   .glass {
-    background: oklch(0.275 0.004 60 / 0.7);
+    background: color-mix(in srgb, var(--color-surface) 80%, transparent);
     backdrop-filter: blur(12px);
     -webkit-backdrop-filter: blur(12px);
   }
 
-  /* Gemini-style "thinking" three-dots */
+  /* "Thinking" three-dots indicator */
   .thinking-dots { display: inline-flex; align-items: center; gap: 4px; }
   .thinking-dots span {
     width: 6px; height: 6px; border-radius: 9999px;

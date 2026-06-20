@@ -1,12 +1,21 @@
-import { useEffect, useRef, useState, FormEvent } from "react";
+import { useEffect, useRef, useState, FormEvent, DragEvent } from "react";
 import { motion, AnimatePresence } from "framer-motion";
-import { ChevronDown, Send, Paperclip, Cpu, Sparkles, FileText, FileAudio, FileVideo, FileImage, Square, Copy, Check, RotateCcw, X, Pencil, Telescope, Search, BookOpen, ListTree, Loader2 } from "lucide-react";
-import { useMindvault, ChatMessage, FileKind, AgentStep } from "@/context/MindvaultContext";
+import { ChevronDown, Send, Paperclip, Cpu, Mic, Sparkles, FileText, FileAudio, FileVideo, FileImage, Square, Copy, Check, RotateCcw, X, Pencil, Telescope, Search, BookOpen, ListTree, Loader2, ShieldAlert, ShieldCheck, Download } from "lucide-react";
+import { useMindvault, ChatMessage, FileKind, AgentStep, SourceRef } from "@/context/MindvaultContext";
+import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import * as api from "@/lib/api/mindvault";
 import { Accordion, AccordionContent, AccordionItem, AccordionTrigger } from "@/components/ui/accordion";
 import { Markdown } from "@/components/Markdown";
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
+import { buildHighlightRegex, HighlightedText } from "@/lib/highlight";
+import { DocReader, OpenDoc } from "@/components/DocReader";
 
 const SUGGESTIONS = [
   "Summarize my last meeting",
@@ -14,6 +23,16 @@ const SUGGESTIONS = [
   "What did we decide about the roadmap?",
   "Pull key numbers from Q3 finance report",
 ];
+
+// File types the composer accepts. Shared by the picker's `accept` attribute
+// and the drag-and-drop filter so the two never drift apart.
+const ACCEPT_EXTENSIONS =
+  ".pdf,.docx,.pptx,.xlsx,.csv,.json,.rtf,.txt,.md,.png,.jpg,.jpeg,.webp,.gif,.mp3,.wav,.m4a,.mp4,.mov";
+const ACCEPTED_EXT_SET = new Set(ACCEPT_EXTENSIONS.split(","));
+function isAcceptedFile(name: string): boolean {
+  const dot = name.lastIndexOf(".");
+  return dot >= 0 && ACCEPTED_EXT_SET.has(name.slice(dot).toLowerCase());
+}
 
 function sourceIcon(kind: FileKind) {
   if (kind === "audio") return FileAudio;
@@ -32,7 +51,7 @@ function formatTime(ms?: number): string {
 }
 
 function MessageBlock({
-  msg, index, isLast, isLastUser, onRegenerate, onEdit, isStreaming,
+  msg, index, isLast, isLastUser, onRegenerate, onEdit, isStreaming, query, onOpenDocument,
 }: {
   msg: ChatMessage;
   index: number;
@@ -41,6 +60,8 @@ function MessageBlock({
   onRegenerate?: () => void;
   onEdit?: (index: number, newText: string) => void;
   isStreaming?: boolean;
+  query?: string;
+  onOpenDocument?: (d: OpenDoc) => void;
 }) {
   const [editing, setEditing] = useState(false);
   const [draft, setDraft] = useState(msg.content);
@@ -192,8 +213,32 @@ function MessageBlock({
 
             {/* Sources — right side, collapses overflow behind "+N more" */}
             {msg.sources && msg.sources.length > 0 && (
-              <SourceList sources={msg.sources} />
+              <SourceList sources={msg.sources} query={query} onOpenDocument={onOpenDocument} />
             )}
+          </div>
+        )}
+
+        {/* Claim-level provenance: each sentence mapped to its supporting passage,
+            unsupported claims flagged. Revealed only on message hover (like the
+            actions and "not grounded" note) so the resting view stays quiet;
+            focus-within keeps it open once expanded. Present only when the answer
+            made groundable claims (never on a refusal). */}
+        {!msg.streaming && msg.provenance && msg.provenance.claims.length > 0 && (
+          <div className="opacity-0 group-hover:opacity-100 focus-within:opacity-100 transition-opacity">
+            <ProvenancePanel provenance={msg.provenance} query={query} />
+          </div>
+        )}
+
+        {/* Verification note: an answer that cited no source isn't grounded in the
+            vault. Revealed only on hover (like the copy/regenerate actions) and
+            styled as a quiet affordance, so it informs without crying wolf. */}
+        {!msg.streaming && msg.content && (!msg.sources || msg.sources.length === 0) && (
+          <div
+            className="mt-1.5 inline-flex items-center gap-1.5 text-[11px] text-muted-foreground opacity-0 group-hover:opacity-100 focus-within:opacity-100 transition-opacity"
+            title="This answer didn't cite any of your documents — verify it independently."
+          >
+            <ShieldAlert className="h-3 w-3 shrink-0" />
+            Not grounded in your vault
           </div>
         )}
       </div>
@@ -202,8 +247,17 @@ function MessageBlock({
 }
 
 /* Source chips: shows a few inline, hides the rest behind a "+N more" toggle. */
-function SourceList({ sources }: { sources: { id: string; name: string; kind: FileKind }[] }) {
+function SourceList({
+  sources,
+  query,
+  onOpenDocument,
+}: {
+  sources: SourceRef[];
+  query?: string;
+  onOpenDocument?: (d: OpenDoc) => void;
+}) {
   const [expanded, setExpanded] = useState(false);
+  const highlight = buildHighlightRegex(query);
   const MAX_INLINE = 3;
   const overflow = sources.length - MAX_INLINE;
   const visible = expanded ? sources : sources.slice(0, MAX_INLINE);
@@ -212,15 +266,89 @@ function SourceList({ sources }: { sources: { id: string; name: string; kind: Fi
     <div className="flex flex-wrap justify-end gap-1.5 min-w-0 max-w-[60%]">
       {visible.map((s) => {
         const Icon = sourceIcon(s.kind);
+        const count = s.references ?? 0;
         return (
-          <button
-            key={s.id}
-            className="group flex items-center gap-1.5 rounded-full border border-border bg-surface hover:bg-surface-hover hover:border-foreground/30 transition-all px-2.5 py-1 text-[11.5px]"
-            title={s.name}
-          >
-            <Icon className="h-3 w-3 text-muted-foreground shrink-0" />
-            <span className="truncate max-w-[160px]">{s.name}</span>
-          </button>
+          <Popover key={s.id}>
+            <PopoverTrigger asChild>
+              <button
+                className={cn(
+                  "group flex items-center gap-1.5 rounded-full border bg-source text-source-foreground hover:border-source-foreground/35 transition-all px-2.5 py-1 text-[11.5px]",
+                  s.readInFull ? "border-source-foreground/15" : "border-dashed border-source-foreground/30",
+                )}
+                title={
+                  s.readInFull
+                    ? `Read in full — ${s.name}`
+                    : `Found via search, not read in full — ${s.name}`
+                }
+              >
+                <Icon className="h-3 w-3 text-source-foreground/70 shrink-0" />
+                <span className="truncate max-w-[160px]">{s.name}</span>
+                {s.readInFull ? (
+                  count > 0 && <span className="text-source-foreground/60">· {count}</span>
+                ) : (
+                  <Search className="h-2.5 w-2.5 text-source-foreground/50 shrink-0" />
+                )}
+              </button>
+            </PopoverTrigger>
+            <PopoverContent align="end" className="w-80 p-0 overflow-hidden">
+              <div className="flex items-center gap-2 border-b border-border bg-surface px-3 py-2">
+                <Icon className="h-3.5 w-3.5 text-source-foreground shrink-0" />
+                <span className="flex-1 truncate text-[12.5px] font-medium text-foreground" title={s.name}>
+                  {s.name}
+                </span>
+                {s.readInFull ? (
+                  <span className="shrink-0 rounded-full bg-source text-source-foreground text-[10.5px] px-2 py-0.5">
+                    read in full
+                  </span>
+                ) : (
+                  <span className="shrink-0 inline-flex items-center gap-1 rounded-full bg-source text-source-foreground text-[10.5px] px-2 py-0.5">
+                    <Search className="h-2.5 w-2.5" /> via search
+                  </span>
+                )}
+              </div>
+              <div className="max-h-72 space-y-2.5 overflow-y-auto px-3 py-2.5">
+                {s.chunks && s.chunks.length > 0 ? (
+                  s.chunks.map((c, i) => (
+                    <p
+                      key={i}
+                      className="border-l-2 border-source-foreground/30 pl-2.5 text-[12px] leading-[1.55] text-muted-foreground"
+                    >
+                      <HighlightedText text={c.text} re={highlight} />
+                    </p>
+                  ))
+                ) : s.readInFull ? (
+                  <p className="text-[12px] leading-[1.55] text-muted-foreground">
+                    The agent read this document in full
+                    {count > 0 ? ` (${count} chunk${count === 1 ? "" : "s"})` : ""} — the answer is grounded in its complete text.
+                  </p>
+                ) : (
+                  <p className="text-[12px] text-muted-foreground">No passage preview available for this source.</p>
+                )}
+              </div>
+              {onOpenDocument && (
+                <div className="border-t border-border bg-surface px-3 py-2">
+                  <button
+                    type="button"
+                    onClick={() =>
+                      onOpenDocument({
+                        documentId: s.id,
+                        filename: s.name,
+                        targets: s.chunks?.map((c) => c.text) ?? [],
+                        targetIndexes: (s.chunks ?? [])
+                          .map((c) => c.chunkIndex)
+                          .filter((n): n is number => typeof n === "number"),
+                        query,
+                      })
+                    }
+                    className="flex w-full items-center justify-center gap-1.5 rounded-md bg-primary px-2.5 py-1.5 text-[12px] font-medium text-primary-foreground transition-colors hover:bg-primary/90"
+                  >
+                    <BookOpen className="h-3.5 w-3.5" />
+                    Open full document
+                  </button>
+                </div>
+              )}
+            </PopoverContent>
+          </Popover>
         );
       })}
       {overflow > 0 && (
@@ -236,7 +364,95 @@ function SourceList({ sources }: { sources: { id: string; name: string; kind: Fi
   );
 }
 
-/* Copy + Regenerate, shown under each finished assistant answer (left side). */
+/* Claim-level provenance panel: the answer's verification verdict, and on expand,
+   each claim mapped to its supporting passage. Follows the app's semantic colors —
+   `source` (sage/olive) for grounded, `caution` (sand/bronze) for flagged. A flagged
+   claim is "verify this", not a failure, so it uses caution rather than destructive
+   (which is reserved for errors). Structure mirrors the Thinking accordion and the
+   source-chunk previews. */
+function ProvenancePanel({
+  provenance,
+  query,
+}: {
+  provenance: { claims: api.ProvenanceClaim[]; summary: api.ProvenanceSummary };
+  query?: string;
+}) {
+  const { claims, summary } = provenance;
+  if (!claims || claims.length === 0) return null;
+
+  const highlight = buildHighlightRegex(query);
+  const flagged = summary.flagged ?? claims.filter((c) => !c.grounded).length;
+  const grounded = summary.grounded ?? claims.length - flagged;
+  const hasFlagged = flagged > 0;
+
+  return (
+    <Accordion type="single" collapsible className="w-full">
+      <AccordionItem
+        value="provenance"
+        className={cn(
+          "border-0 rounded-xl px-3",
+          hasFlagged ? "bg-caution/40" : "bg-source/30",
+        )}
+      >
+        <AccordionTrigger className="text-xs uppercase tracking-[0.16em] hover:no-underline py-2.5">
+          <span
+            className={cn(
+              "flex items-center gap-2",
+              hasFlagged ? "text-caution-foreground" : "text-source-foreground",
+            )}
+          >
+            {hasFlagged ? (
+              <ShieldAlert className="h-3.5 w-3.5 shrink-0" />
+            ) : (
+              <ShieldCheck className="h-3.5 w-3.5 shrink-0" />
+            )}
+            {hasFlagged
+              ? `${flagged} claim${flagged === 1 ? "" : "s"} need verification`
+              : `${grounded}/${claims.length} claim${claims.length === 1 ? "" : "s"} grounded`}
+          </span>
+        </AccordionTrigger>
+        <AccordionContent className="pb-3">
+          <ul className="space-y-2.5">
+            {claims.map((c, i) => (
+              <li
+                key={i}
+                className={cn(
+                  "rounded-lg border bg-surface px-3 py-2",
+                  c.grounded ? "border-border/60" : "border-caution-foreground/30",
+                )}
+              >
+                <p className="text-[12.5px] leading-[1.5] text-foreground">{c.claim}</p>
+                {c.grounded ? (
+                  <div className="mt-1.5 space-y-1.5">
+                    <div className="flex items-center gap-1.5 text-[11px] text-muted-foreground">
+                      <FileText className="h-3 w-3 shrink-0 text-source-foreground/70" />
+                      <span className="truncate" title={c.source}>{c.source}</span>
+                      <span className="shrink-0 text-muted-foreground/60">
+                        · {((c.confidence ?? 0) * 100).toFixed(1)}% match
+                      </span>
+                    </div>
+                    {c.excerpt && (
+                      <p className="border-l-2 border-source-foreground/30 pl-2.5 text-[12px] leading-[1.55] text-muted-foreground">
+                        <HighlightedText text={c.excerpt} re={highlight} />
+                      </p>
+                    )}
+                  </div>
+                ) : (
+                  <div className="mt-1.5 flex items-center gap-1.5 text-[11px] text-caution-foreground">
+                    <ShieldAlert className="h-3 w-3 shrink-0" />
+                    No supporting passage found — verify this independently.
+                  </div>
+                )}
+              </li>
+            ))}
+          </ul>
+        </AccordionContent>
+      </AccordionItem>
+    </Accordion>
+  );
+}
+
+/* Maps an agent tool-call to a human-readable label + icon for the trace. */
 function stepLabel(s: AgentStep): { Icon: typeof Search; label: string } {
   if (s.tool === "search_workspace") {
     const q = (s.args?.query as string) ?? "";
@@ -348,7 +564,7 @@ function CopyButton({ text, className }: { text: string; className?: string }) {
         className,
       )}
     >
-      {copied ? <Check className="h-3 w-3 text-emerald-400/80" /> : <Copy className="h-3 w-3" />}
+      {copied ? <Check className="h-3 w-3 text-source-foreground" /> : <Copy className="h-3 w-3" />}
     </button>
   );
 }
@@ -480,13 +696,12 @@ function EmptyChat({ onPick }: { onPick: (s: string) => void }) {
       className="h-full flex flex-col items-center justify-center px-6 text-center"
     >
       <div className="relative mb-6">
-        <div className="absolute inset-0 bg-primary/10 blur-2xl rounded-full" />
-        <div className="relative h-16 w-16 rounded-2xl bg-gradient-violet flex items-center justify-center">
+        <div className="relative h-16 w-16 rounded-2xl bg-primary flex items-center justify-center">
           <Sparkles className="h-7 w-7 text-primary-foreground" />
         </div>
       </div>
-      <h2 className="text-3xl font-semibold tracking-tight">
-        Ask your <span className="text-gradient">second brain</span>
+      <h2 className="font-serif text-3xl font-medium tracking-tight text-foreground">
+        Ask your <span className="text-primary">second brain</span>
       </h2>
       <p className="mt-2 text-sm text-muted-foreground max-w-md">
         Grounded answers from your private files. Nothing leaves your machine.
@@ -518,12 +733,14 @@ function ChatTranscript({
   onRegenerate,
   onEdit,
   isStreaming,
+  onOpenDocument,
 }: {
   messages: ChatMessage[];
   onPickSuggestion: (s: string) => void;
   onRegenerate: () => void;
   onEdit: (index: number, newText: string) => void;
   isStreaming: boolean;
+  onOpenDocument?: (d: OpenDoc) => void;
 }) {
   const scrollRef = useRef<HTMLDivElement>(null);
 
@@ -547,18 +764,30 @@ function ChatTranscript({
         ) : (
           <div className="space-y-8">
             <AnimatePresence initial={false}>
-              {messages.map((m, i) => (
-                <MessageBlock
-                  key={m.id}
-                  msg={m}
-                  index={i}
-                  isLast={m.id === lastAssistantId}
-                  isLastUser={m.id === lastUserId}
-                  isStreaming={isStreaming}
-                  onRegenerate={onRegenerate}
-                  onEdit={onEdit}
-                />
-              ))}
+              {messages.map((m, i) => {
+                // The asked question = nearest preceding user message; used to
+                // highlight matching terms inside this reply's source passages.
+                let query = "";
+                if (m.role === "assistant") {
+                  for (let j = i - 1; j >= 0; j--) {
+                    if (messages[j].role === "user") { query = messages[j].content; break; }
+                  }
+                }
+                return (
+                  <MessageBlock
+                    key={m.id}
+                    msg={m}
+                    index={i}
+                    query={query}
+                    isLast={m.id === lastAssistantId}
+                    isLastUser={m.id === lastUserId}
+                    isStreaming={isStreaming}
+                    onRegenerate={onRegenerate}
+                    onEdit={onEdit}
+                    onOpenDocument={onOpenDocument}
+                  />
+                );
+              })}
             </AnimatePresence>
           </div>
         )}
@@ -584,6 +813,62 @@ export function ChatView() {
   const [deepSynthesis, setDeepSynthesis] = useState(false);
   const inputRef = useRef<HTMLTextAreaElement>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
+  const [dragActive, setDragActive] = useState(false);
+  const dragDepth = useRef(0); // nested dragenter/leave counter (children fire events too)
+  const [openDoc, setOpenDoc] = useState<OpenDoc | null>(null);
+  const [settings, setSettings] = useState<api.ApiSettings | null>(null);
+
+  const loadSettings = () => {
+    api.getSettings().then(setSettings).catch(() => {
+      /* leave the pills as neutral fallbacks if settings can't be read */
+    });
+  };
+  useEffect(() => {
+    loadSettings();
+  }, []);
+
+  // Switch the active LLM / transcription provider straight from the composer,
+  // writing to the SAME settings the Settings page uses (so the backend and the
+  // header stay in sync). updateSettings returns the fresh config, which
+  // re-labels the pills live — no trip to Settings, no restart.
+  const switchLlmProvider = async (provider: string) => {
+    try {
+      setSettings(await api.updateSettings({ llm_provider: provider }));
+      window.dispatchEvent(new Event("mindvault:settings-changed"));
+    } catch {
+      /* ignore; the pill stays on the current provider */
+    }
+  };
+  const switchTranscription = async (provider: string) => {
+    try {
+      setSettings(await api.updateSettings({ transcription_provider: provider }));
+      window.dispatchEvent(new Event("mindvault:settings-changed"));
+    } catch {
+      /* ignore */
+    }
+  };
+
+  const modelLabel = settings ? api.llmLabel(settings).model : null;
+  // Only providers that are actually configured (key/endpoint/model saved) are
+  // offered. Local is always available when Ollama is running.
+  const llmChoices = settings
+    ? [
+        { value: "CLOUD", label: "Google", model: settings.cloudModel, ready: settings.hasGoogleKey && !!settings.cloudModel },
+        { value: "CEREBRAS", label: "Cerebras", model: settings.cerebrasModel, ready: settings.hasCerebrasKey && !!settings.cerebrasModel },
+        { value: "CUSTOM", label: "Custom", model: settings.customModel, ready: !!settings.customBaseUrl && !!settings.customModel },
+        { value: "LOCAL", label: "Local (Ollama)", model: settings.localModel, ready: !!settings.localModel },
+      ].filter((p) => p.ready)
+    : [];
+  const tChoices = settings
+    ? [
+        { value: "LOCAL", label: "Local", ready: true },
+        { value: "GEMINI", label: "Gemini", ready: settings.hasGoogleKey },
+        { value: "GROQ", label: "Groq", ready: settings.hasGroqKey },
+        { value: "DEEPGRAM", label: "Deepgram", ready: settings.hasDeepgramKey },
+      ].filter((p) => p.ready)
+    : [];
+  const activeLlm = (settings?.llmProvider || "").toUpperCase();
+  const activeT = (settings?.transcriptionProvider || "").toUpperCase();
 
   useEffect(() => {
     inputRef.current?.focus();
@@ -640,6 +925,45 @@ export function ChatView() {
   const toggleSaveToVault = (id: number) =>
     setStaged((prev) => prev.map((s) => (s.id === id ? { ...s, saveToVault: !s.saveToVault } : s)));
 
+  // --- Drag-and-drop attach -------------------------------------------------
+  // Drops route through the exact same staging path as the Attach button
+  // (addStaged → per-file extraction). We only react to file drags, and we
+  // filter dropped files to ACCEPT_EXTENSIONS since the OS doesn't enforce the
+  // picker's `accept` for drag-and-drop.
+  const dragHasFiles = (e: DragEvent) =>
+    Array.from(e.dataTransfer?.types ?? []).includes("Files");
+
+  const onDragEnter = (e: DragEvent) => {
+    if (!dragHasFiles(e)) return;
+    e.preventDefault();
+    dragDepth.current += 1;
+    setDragActive(true);
+  };
+  const onDragOver = (e: DragEvent) => {
+    if (!dragHasFiles(e)) return;
+    e.preventDefault();
+    e.dataTransfer.dropEffect = "copy";
+  };
+  const onDragLeave = (e: DragEvent) => {
+    if (!dragHasFiles(e)) return;
+    dragDepth.current = Math.max(0, dragDepth.current - 1);
+    if (dragDepth.current === 0) setDragActive(false);
+  };
+  const onDrop = (e: DragEvent) => {
+    if (!dragHasFiles(e)) return;
+    e.preventDefault();
+    dragDepth.current = 0;
+    setDragActive(false);
+    const dropped = Array.from(e.dataTransfer.files ?? []);
+    if (!dropped.length) return;
+    const ok = dropped.filter((f) => isAcceptedFile(f.name));
+    if (ok.length) addStaged(ok);
+    const skipped = dropped.length - ok.length;
+    if (skipped > 0) {
+      setAttachError(`${skipped} file${skipped === 1 ? "" : "s"} skipped — unsupported type.`);
+    }
+  };
+
   const submit = async (text: string) => {
     if (isStreaming || !activeThreadId) return;
     const hasFiles = staged.length > 0;
@@ -688,8 +1012,229 @@ export function ChatView() {
     void submit(input);
   };
 
+  // Turns we actually export: any settled message with text.
+  const exportableTurns = () => messages.filter((m) => m.content && !m.streaming);
+  const safeFileName = () =>
+    (activeThread?.title ?? "conversation")
+      .replace(/[^\w\d -]+/g, "")
+      .trim()
+      .replace(/\s+/g, "-")
+      .slice(0, 60) || "conversation";
+
+  // Export the open conversation as Markdown — just the Q&A, with each answer's
+  // cited documents listed only when sources are actually present. Built from the
+  // messages already in memory; no backend round-trip.
+  const exportConversation = () => {
+    const real = exportableTurns();
+    if (real.length === 0) return;
+    const title = activeThread?.title ?? "Conversation";
+    const out: string[] = [
+      `# ${title}`,
+      "",
+      `_Exported from MindVault · ${activeWorkspace?.name ?? ""} · ${new Date().toLocaleString()}_`,
+      "",
+    ];
+    for (const m of real) {
+      out.push(m.role === "user" ? "## You" : "## MindVault", "", m.content, "");
+      if (m.role !== "user" && m.sources && m.sources.length > 0) {
+        out.push("**Sources:**");
+        for (const s of m.sources) {
+          const refs = s.references ? ` (${s.references} reference${s.references === 1 ? "" : "s"})` : "";
+          out.push(`- ${s.name}${refs}`);
+        }
+        out.push("");
+      }
+    }
+    const blob = new Blob([out.join("\n")], { type: "text/markdown;charset=utf-8" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = `${safeFileName()}.md`;
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+    URL.revokeObjectURL(url);
+  };
+
+  // Export the conversation as a clean PDF. We render the markdown answers to
+  // plain HTML (headings, lists, tables, bold/italic/code) and hand the document
+  // to the browser's own print-to-PDF — no extra dependencies, and tables/Amharic
+  // render natively. Opens a print view; the user picks "Save as PDF".
+  const exportPdf = () => {
+    const real = exportableTurns();
+    if (real.length === 0) return;
+    const title = activeThread?.title ?? "Conversation";
+
+    const esc = (s: string) =>
+      s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+    const inlineMd = (t: string) =>
+      esc(
+        t
+          .replace(/\$\\rightarrow\$/g, "→")
+          .replace(/\$\\leftarrow\$/g, "←")
+          .replace(/\$\\to\$/g, "→"),
+      )
+        .replace(/`([^`]+)`/g, "<code>$1</code>")
+        .replace(/\*\*([^*]+)\*\*/g, "<strong>$1</strong>")
+        .replace(/\*([^*\n]+)\*/g, "<em>$1</em>")
+        .replace(/_([^_\n]+)_/g, "<em>$1</em>");
+    const splitRow = (line: string) => {
+      let s = line.trim();
+      if (s.startsWith("|")) s = s.slice(1);
+      if (s.endsWith("|")) s = s.slice(0, -1);
+      return s.split("|").map((c) => c.trim());
+    };
+    const isSep = (line: string) =>
+      line.includes("-") && /^\s*\|?[\s:|-]+$/.test(line);
+
+    const mdToHtml = (md: string) => {
+      const lines = md.replace(/\r/g, "").split("\n");
+      const html: string[] = [];
+      let i = 0;
+      const n = lines.length;
+      const blockStart = (l: string, k: number) =>
+        /^\s*(#{1,6}\s|[-*+]\s|\d+\.\s|>|```)/.test(l) ||
+        (l.includes("|") && k + 1 < n && isSep(lines[k + 1]));
+      while (i < n) {
+        const line = lines[i];
+        if (!line.trim()) { i++; continue; }
+        if (line.trim().startsWith("```")) {
+          const code: string[] = [];
+          i++;
+          while (i < n && !lines[i].trim().startsWith("```")) { code.push(lines[i]); i++; }
+          i++;
+          html.push(`<pre><code>${esc(code.join("\n"))}</code></pre>`);
+          continue;
+        }
+        if (line.includes("|") && i + 1 < n && isSep(lines[i + 1])) {
+          const headers = splitRow(line);
+          i += 2;
+          const rows: string[][] = [];
+          while (i < n && lines[i].includes("|") && lines[i].trim()) { rows.push(splitRow(lines[i])); i++; }
+          const thead = `<thead><tr>${headers.map((h) => `<th>${inlineMd(h)}</th>`).join("")}</tr></thead>`;
+          const tbody = `<tbody>${rows
+            .map((r) => `<tr>${r.map((c) => `<td>${inlineMd(c)}</td>`).join("")}</tr>`)
+            .join("")}</tbody>`;
+          html.push(`<table>${thead}${tbody}</table>`);
+          continue;
+        }
+        const h = /^(#{1,6})\s+(.*)$/.exec(line);
+        if (h) { html.push(`<h${h[1].length}>${inlineMd(h[2])}</h${h[1].length}>`); i++; continue; }
+        if (/^\s*(\*{3,}|-{3,}|_{3,})\s*$/.test(line)) { html.push("<hr>"); i++; continue; }
+        if (/^\s*>\s?/.test(line)) {
+          const q: string[] = [];
+          while (i < n && /^\s*>\s?/.test(lines[i])) { q.push(lines[i].replace(/^\s*>\s?/, "")); i++; }
+          html.push(`<blockquote>${inlineMd(q.join(" "))}</blockquote>`);
+          continue;
+        }
+        if (/^\s*[-*+]\s+/.test(line)) {
+          const items: string[] = [];
+          while (i < n && /^\s*[-*+]\s+/.test(lines[i])) { items.push(lines[i].replace(/^\s*[-*+]\s+/, "")); i++; }
+          html.push(`<ul>${items.map((it) => `<li>${inlineMd(it)}</li>`).join("")}</ul>`);
+          continue;
+        }
+        if (/^\s*\d+\.\s+/.test(line)) {
+          const items: string[] = [];
+          while (i < n && /^\s*\d+\.\s+/.test(lines[i])) { items.push(lines[i].replace(/^\s*\d+\.\s+/, "")); i++; }
+          html.push(`<ol>${items.map((it) => `<li>${inlineMd(it)}</li>`).join("")}</ol>`);
+          continue;
+        }
+        const para: string[] = [];
+        while (i < n && lines[i].trim() && !blockStart(lines[i], i)) { para.push(lines[i]); i++; }
+        html.push(`<p>${inlineMd(para.join(" "))}</p>`);
+      }
+      return html.join("\n");
+    };
+
+    const body = real
+      .map((m) => {
+        const who = m.role === "user" ? "You" : "MindVault";
+        const cls = m.role === "user" ? "user" : "bot";
+        let s = `<section class="turn ${cls}"><div class="who">${who}</div><div class="content">${mdToHtml(m.content)}</div>`;
+        if (m.role !== "user" && m.sources && m.sources.length > 0) {
+          const names = m.sources
+            .map((src) => esc(src.name) + (src.references ? ` (${src.references})` : ""))
+            .join(", ");
+          s += `<div class="sources"><span>Sources:</span> ${names}</div>`;
+        }
+        return s + "</section>";
+      })
+      .join("\n");
+
+    const css = `
+      *{box-sizing:border-box}
+      body{font:14px/1.6 -apple-system,Segoe UI,Roboto,Helvetica,Arial,sans-serif;color:#1a1a1a;max-width:780px;margin:0 auto;padding:32px 28px}
+      h1.doc{font-size:22px;margin:0 0 4px}
+      .meta{color:#666;font-size:12px;margin:0 0 26px}
+      .turn{margin:0 0 22px;page-break-inside:avoid}
+      .who{font-size:11px;font-weight:700;letter-spacing:.04em;text-transform:uppercase;color:#9a7b30;margin:0 0 6px}
+      .turn.user .who{color:#555}
+      .content h1,.content h2,.content h3,.content h4,.content h5,.content h6{font-weight:700;line-height:1.3;margin:14px 0 6px}
+      .content h1{font-size:17px}.content h2{font-size:16px}.content h3{font-size:14.5px}.content h4{font-size:13px}
+      .content p{margin:6px 0}
+      .content ul,.content ol{margin:6px 0 6px 22px;padding:0}
+      .content li{margin:3px 0}
+      .content code{background:#f1f1f1;border-radius:3px;padding:1px 4px;font-family:ui-monospace,Menlo,Consolas,monospace;font-size:.88em}
+      .content pre{background:#f6f8fa;border-radius:6px;padding:12px;overflow:auto;page-break-inside:avoid}
+      .content pre code{background:none;padding:0}
+      .content blockquote{margin:8px 0;padding:4px 12px;border-left:3px solid #ddd;color:#555}
+      .content table{border-collapse:collapse;width:100%;margin:10px 0;font-size:12.5px;page-break-inside:avoid}
+      .content th,.content td{border:1px solid #ddd;padding:6px 9px;text-align:left;vertical-align:top}
+      .content th{background:#f5f5f5;font-weight:700}
+      .sources{font-size:11.5px;color:#777;margin:8px 0 0}
+      .sources span{font-weight:700;color:#555}
+      @page{margin:18mm 16mm}
+      @media print{body{padding:0;max-width:none}}
+    `;
+    const docHtml = `<!doctype html><html><head><meta charset="utf-8"><title>${esc(title)}</title><style>${css}</style></head><body><h1 class="doc">${esc(title)}</h1><div class="meta">MindVault · ${esc(activeWorkspace?.name ?? "")} · ${new Date().toLocaleString()}</div>${body}<script>window.onload=function(){window.focus();window.print();};window.onafterprint=function(){window.close();};<\/script></body></html>`;
+
+    const win = window.open("", "_blank");
+    if (win) {
+      win.document.open();
+      win.document.write(docHtml);
+      win.document.close();
+      return;
+    }
+    // Popup blocked → fall back to downloading a self-contained HTML file the
+    // user can open and print (Ctrl/Cmd-P → Save as PDF).
+    const blob = new Blob([docHtml], { type: "text/html;charset=utf-8" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = `${safeFileName()}.html`;
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+    URL.revokeObjectURL(url);
+  };
+
   return (
     <div className="flex flex-col h-full min-h-0">
+      {messages.some((m) => m.content && !m.streaming) && (
+        <div className="shrink-0 flex items-center justify-between gap-3 border-b border-border/60 px-6 py-2">
+          <span className="text-xs text-muted-foreground truncate">{activeThread?.title}</span>
+          <DropdownMenu>
+            <DropdownMenuTrigger asChild>
+              <button
+                type="button"
+                title="Export this conversation"
+                className="inline-flex items-center gap-1.5 rounded-md px-2 py-1 text-[12px] text-muted-foreground hover:text-foreground hover:bg-surface-hover transition-colors shrink-0"
+              >
+                <Download className="h-3.5 w-3.5" /> Export
+                <ChevronDown className="h-3 w-3" />
+              </button>
+            </DropdownMenuTrigger>
+            <DropdownMenuContent align="end" className="w-44">
+              <DropdownMenuItem onClick={exportConversation} className="gap-2 text-sm">
+                <FileText className="h-3.5 w-3.5" /> Markdown (.md)
+              </DropdownMenuItem>
+              <DropdownMenuItem onClick={exportPdf} className="gap-2 text-sm">
+                <FileText className="h-3.5 w-3.5" /> PDF (clean)
+              </DropdownMenuItem>
+            </DropdownMenuContent>
+          </DropdownMenu>
+        </div>
+      )}
       {/* `key` is the thread-switch boundary — see ChatTranscript comment. */}
       <ChatTranscript
         key={activeThreadId ?? "no-thread"}
@@ -698,6 +1243,7 @@ export function ChatView() {
         onRegenerate={() => void regenerateLast()}
         onEdit={(i, text) => void editMessage(i, text)}
         isStreaming={isStreaming}
+        onOpenDocument={setOpenDoc}
       />
 
       {/* Composer — pinned at the bottom in normal flow, so it never overlaps
@@ -707,11 +1253,25 @@ export function ChatView() {
         <div className="max-w-3xl mx-auto w-full px-6 pb-5 pt-1">
           <form
             onSubmit={onSubmit}
+            onDragEnter={onDragEnter}
+            onDragOver={onDragOver}
+            onDragLeave={onDragLeave}
+            onDrop={onDrop}
             className={cn(
-              "glass rounded-2xl border border-border shadow-elegant transition-all",
-              "focus-within:border-foreground/30",
+              "glass relative rounded-2xl border shadow-elegant transition-all",
+              dragActive
+                ? "border-dashed border-primary"
+                : "border-border focus-within:border-foreground/30",
             )}
           >
+            {dragActive && (
+              <div className="pointer-events-none absolute inset-0 z-10 flex items-center justify-center rounded-2xl border-2 border-dashed border-primary bg-primary/5 backdrop-blur-[1px]">
+                <div className="flex items-center gap-2 text-sm font-medium text-primary">
+                  <Paperclip className="h-4 w-4" />
+                  Drop files to attach
+                </div>
+              </div>
+            )}
             {/* Staged attachments preview (expands the composer, Gemini-style) */}
             {staged.length > 0 && (
               <div className="flex flex-wrap gap-2 px-3 pt-3">
@@ -750,13 +1310,13 @@ export function ChatView() {
               className="w-full resize-none bg-transparent px-4 pt-3.5 pb-1 text-[15px] placeholder:text-muted-foreground/70 outline-none max-h-40 overflow-y-auto"
               style={{ minHeight: 44 }}
             />
-            <div className="flex items-center justify-between px-2.5 pb-2.5 pt-1">
-              <div className="flex items-center gap-1">
+            <div className="flex items-center justify-between gap-2 px-2.5 pb-2.5 pt-1">
+              <div className="flex flex-wrap items-center gap-1 min-w-0">
                 <input
                   ref={fileInputRef}
                   type="file"
                   multiple
-                  accept=".pdf,.docx,.pptx,.xlsx,.csv,.json,.rtf,.txt,.md,.png,.jpg,.jpeg,.webp,.gif,.mp3,.wav,.m4a,.mp4,.mov"
+                  accept={ACCEPT_EXTENSIONS}
                   className="hidden"
                   onChange={(e) => {
                     const files = Array.from(e.target.files ?? []);
@@ -810,11 +1370,54 @@ export function ChatView() {
                   <Sparkles className="h-3.5 w-3.5" />
                   Synthesis{deepSynthesis ? " · on" : ""}
                 </Button>
-                <Button type="button" variant="ghost" size="sm" className="h-8 gap-1.5 text-xs text-muted-foreground">
-                  <Cpu className="h-3.5 w-3.5" />
-                  Gemma 4 · 31B
-                  <ChevronDown className="h-3 w-3" />
-                </Button>
+                <DropdownMenu>
+                  <DropdownMenuTrigger asChild>
+                    <Button type="button" variant="ghost" size="sm" className="h-8 gap-1.5 text-xs text-muted-foreground min-w-0 max-w-[180px]" title={`Model: ${modelLabel ?? "—"} — tap to switch provider`}>
+                      <Cpu className="h-3.5 w-3.5 shrink-0" />
+                      <span className="truncate">{modelLabel ?? "Model"}</span>
+                      <ChevronDown className="h-3 w-3 shrink-0" />
+                    </Button>
+                  </DropdownMenuTrigger>
+                  <DropdownMenuContent align="end" className="w-56">
+                    {llmChoices.length === 0 && (
+                      <DropdownMenuItem disabled>No providers configured</DropdownMenuItem>
+                    )}
+                    {llmChoices.map((p) => (
+                      <DropdownMenuItem
+                        key={p.value}
+                        onClick={() => switchLlmProvider(p.value)}
+                        className="flex items-center justify-between gap-3"
+                      >
+                        <span className="flex items-center gap-1.5">
+                          {activeLlm === p.value && <Check className="h-3.5 w-3.5 text-primary" />}
+                          <span className={activeLlm === p.value ? "font-medium" : ""}>{p.label}</span>
+                        </span>
+                        <span className="font-mono text-[10px] text-muted-foreground truncate max-w-[110px]">{p.model || "—"}</span>
+                      </DropdownMenuItem>
+                    ))}
+                  </DropdownMenuContent>
+                </DropdownMenu>
+                <DropdownMenu>
+                  <DropdownMenuTrigger asChild>
+                    <Button type="button" variant="ghost" size="sm" className="h-8 gap-1.5 text-xs text-muted-foreground shrink-0" title="Switch the transcription engine for audio/video uploads">
+                      <Mic className="h-3.5 w-3.5 shrink-0" />
+                      {activeT ? activeT.charAt(0) + activeT.slice(1).toLowerCase() : "Transcribe"}
+                      <ChevronDown className="h-3 w-3 shrink-0" />
+                    </Button>
+                  </DropdownMenuTrigger>
+                  <DropdownMenuContent align="end" className="w-44">
+                    {tChoices.map((p) => (
+                      <DropdownMenuItem
+                        key={p.value}
+                        onClick={() => switchTranscription(p.value)}
+                        className="flex items-center gap-1.5"
+                      >
+                        {activeT === p.value && <Check className="h-3.5 w-3.5 text-primary" />}
+                        <span className={activeT === p.value ? "font-medium" : ""}>{p.label}</span>
+                      </DropdownMenuItem>
+                    ))}
+                  </DropdownMenuContent>
+                </DropdownMenu>
               </div>
               {isStreaming ? (
                 <Button
@@ -822,7 +1425,7 @@ export function ChatView() {
                   size="sm"
                   onClick={() => stopStreaming()}
                   title="Stop generating"
-                  className="h-8 w-8 p-0 bg-foreground/90 text-background hover:bg-foreground"
+                  className="h-8 w-8 p-0 bg-foreground/90 text-background hover:bg-foreground shrink-0"
                 >
                   <Square className="h-3 w-3 fill-current" />
                 </Button>
@@ -831,7 +1434,7 @@ export function ChatView() {
                   type="submit"
                   size="sm"
                   disabled={(!input.trim() && staged.length === 0) || !activeThreadId}
-                  className="h-8 w-8 p-0 bg-primary text-primary-foreground hover:opacity-90 transition-opacity disabled:bg-surface-hover disabled:text-muted-foreground/50 disabled:border disabled:border-border disabled:opacity-100"
+                  className="h-8 w-8 p-0 bg-primary text-primary-foreground hover:opacity-90 transition-opacity disabled:bg-surface-hover disabled:text-muted-foreground/50 disabled:border disabled:border-border disabled:opacity-100 shrink-0"
                 >
                   <Send className="h-3.5 w-3.5" />
                 </Button>
@@ -843,6 +1446,8 @@ export function ChatView() {
           </div>
         </div>
       </div>
+
+      <DocReader doc={openDoc} onClose={() => setOpenDoc(null)} />
     </div>
   );
 }

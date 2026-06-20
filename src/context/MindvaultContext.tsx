@@ -10,6 +10,7 @@ import {
 } from "react";
 
 import * as api from "@/lib/api/mindvault";
+import { toast } from "sonner";
 
 // ============================================================================
 // TYPES — unchanged public shapes. Components depend on these.
@@ -33,14 +34,26 @@ export interface Document {
   kind: FileKind;
   category: string;
   summary: string;
+  folder?: string | null; // user-assigned Vault folder; null/undefined = unfiled
   addedAt: number; // epoch ms
   size: number;
+  status: string; // raw backend ingest status: queued|transcribing|vectorizing|ready|error
+  chunkCount: number; // indexed passages; 0 = nothing embedded (failed or empty)
+}
+
+export interface SourceChunk {
+  text: string;
+  score?: number | null;
+  chunkIndex?: number | null;
 }
 
 export interface SourceRef {
   id: string;
   name: string;
   kind: FileKind;
+  references?: number;
+  readInFull?: boolean;
+  chunks?: SourceChunk[];
 }
 
 export interface AgentStep {
@@ -57,6 +70,7 @@ export interface ChatMessage {
   sources?: SourceRef[];
   steps?: AgentStep[];
   synthStage?: string;
+  provenance?: { claims: api.ProvenanceClaim[]; summary: api.ProvenanceSummary };
   streaming?: boolean;
   attachments?: string[];
   createdAt: number;
@@ -66,6 +80,7 @@ export interface Workspace {
   id: string;
   name: string;
   emoji: string;
+  starred: boolean;
 }
 
 export interface Thread {
@@ -75,6 +90,7 @@ export interface Thread {
   messages: ChatMessage[];
   createdAt: number;
   updatedAt: number;
+  starred: boolean;
 }
 
 // ============================================================================
@@ -87,12 +103,16 @@ interface MindvaultState {
   setActiveWorkspace: (w: Workspace) => void;
   createWorkspace: (name: string) => void;
   deleteWorkspace: (id: string) => void;
+  toggleWorkspaceStar: (id: string) => void;
 
   documents: Document[];
   uploads: UploadItem[];
   enqueueFiles: (files: File[]) => void;
   deleteDocument: (id: string) => void;
   refreshDocuments: () => Promise<void>;
+  moveDocument: (id: string, folder: string | null) => void;
+  moveDocuments: (ids: string[], folder: string | null) => void;
+  deleteDocuments: (ids: string[]) => void;
 
   // Thread management
   threads: Thread[];
@@ -103,6 +123,7 @@ interface MindvaultState {
   createThread: (title?: string) => void;
   renameThread: (id: string, title: string) => void;
   deleteThread: (id: string) => void;
+  toggleThreadStar: (id: string) => void;
 
   // Active-thread surface — ChatView reads these
   messages: ChatMessage[];
@@ -156,7 +177,7 @@ function statusProgress(s: UploadStatus): number {
   }
 }
 
-const PLACEHOLDER_WORKSPACE: Workspace = { id: "", name: "Loading…", emoji: "🧠" };
+const PLACEHOLDER_WORKSPACE: Workspace = { id: "", name: "Loading…", emoji: "" };
 
 export function MindvaultProvider({ children }: { children: ReactNode }) {
   const [workspaces, setWorkspaces] = useState<Workspace[]>([]);
@@ -187,7 +208,7 @@ export function MindvaultProvider({ children }: { children: ReactNode }) {
         const ws = await api.listWorkspaces();
         if (cancelled) return;
         setBackendError(null);
-        setWorkspaces(ws.map((w) => ({ id: w.id, name: w.name, emoji: w.emoji })));
+        setWorkspaces(ws.map((w) => ({ id: w.id, name: w.name, emoji: w.emoji, starred: w.starred })));
         setActiveWorkspaceId((cur) => cur ?? ws[0]?.id ?? null);
       } catch (e) {
         if (!cancelled) setBackendError(messageOf(e));
@@ -215,9 +236,12 @@ export function MindvaultProvider({ children }: { children: ReactNode }) {
             name: d.name,
             kind: d.kind,
             category: d.category,
+            folder: d.folder,
             summary: d.summary,
             addedAt: d.addedAt,
             size: d.size,
+            status: d.status,
+            chunkCount: d.chunkCount,
           })),
         );
 
@@ -231,6 +255,7 @@ export function MindvaultProvider({ children }: { children: ReactNode }) {
             messages: byId.get(t.id)?.messages ?? [],
             createdAt: t.createdAt,
             updatedAt: t.updatedAt,
+            starred: t.starred,
           }));
           // Keep threads from other workspaces too (so switching back is instant).
           const others = prev.filter((t) => t.workspaceId !== activeWorkspaceId);
@@ -379,6 +404,37 @@ export function MindvaultProvider({ children }: { children: ReactNode }) {
     api.renameThread(id, trimmed).catch((e) => setBackendError(messageOf(e)));
   }, []);
 
+  const toggleThreadStar = useCallback((id: string) => {
+    let next = false;
+    setThreads((prev) =>
+      prev.map((t) => {
+        if (t.id !== id) return t;
+        next = !t.starred;
+        return { ...t, starred: next };
+      }),
+    );
+    // Persist; on failure revert the optimistic flip so UI matches the server.
+    api.setThreadStarred(id, next).catch((e) => {
+      setThreads((prev) => prev.map((t) => (t.id === id ? { ...t, starred: !next } : t)));
+      setBackendError(messageOf(e));
+    });
+  }, []);
+
+  const toggleWorkspaceStar = useCallback((id: string) => {
+    let next = false;
+    setWorkspaces((prev) =>
+      prev.map((w) => {
+        if (w.id !== id) return w;
+        next = !w.starred;
+        return { ...w, starred: next };
+      }),
+    );
+    api.setWorkspaceStarred(id, next).catch((e) => {
+      setWorkspaces((prev) => prev.map((w) => (w.id === id ? { ...w, starred: !next } : w)));
+      setBackendError(messageOf(e));
+    });
+  }, []);
+
   const deleteThread = useCallback(
     (id: string) => {
       // Optimistic removal; pick a fallback active thread.
@@ -429,6 +485,18 @@ export function MindvaultProvider({ children }: { children: ReactNode }) {
         (async () => {
           try {
             const doc = await api.uploadDocument(wsId, file);
+
+            // Tier-2 dedup: the backend skipped a byte-identical file (even if
+            // renamed) and handed back the existing document. Let the user know,
+            // drop the queue row, and stop — there's nothing to ingest or poll.
+            if (doc.duplicateOf) {
+              toast.info("Already in your vault", {
+                description: `"${file.name}" matches a file you've already added — using the existing copy.`,
+              });
+              setUploads((prev) => prev.filter((u) => u.id !== tempId));
+              return;
+            }
+
             // Swap the temp id for the real document id.
             setUploads((prev) =>
               prev.map((u) =>
@@ -448,8 +516,9 @@ export function MindvaultProvider({ children }: { children: ReactNode }) {
             const fresh = await api.listDocuments(wsId);
             setDocuments(
               fresh.map((d) => ({
-                id: d.id, name: d.name, kind: d.kind, category: d.category,
+                id: d.id, name: d.name, kind: d.kind, category: d.category, folder: d.folder,
                 summary: d.summary, addedAt: d.addedAt, size: d.size,
+                status: d.status, chunkCount: d.chunkCount,
               })),
             );
             setTimeout(() => {
@@ -483,11 +552,48 @@ export function MindvaultProvider({ children }: { children: ReactNode }) {
     try {
       const fresh = await api.listDocuments(wsId);
       setDocuments(fresh.map((d) => ({
-        id: d.id, name: d.name, kind: d.kind, category: d.category,
+        id: d.id, name: d.name, kind: d.kind, category: d.category, folder: d.folder,
         summary: d.summary, addedAt: d.addedAt, size: d.size,
+        status: d.status, chunkCount: d.chunkCount,
       })));
     } catch { /* ignore */ }
   }, [activeWorkspaceId]);
+
+  // Move a document into a folder (name) or unfile it (null). Folders are
+  // implicit — naming one here creates it; emptying the last doc removes it.
+  // Optimistic; re-syncs from the server if the write fails so the grouped
+  // view never drifts out of sync.
+  const moveDocument = useCallback((id: string, folder: string | null) => {
+    const clean = folder && folder.trim() ? folder.trim() : null;
+    setDocuments((prev) => prev.map((d) => (d.id === id ? { ...d, folder: clean } : d)));
+    api.setDocumentFolder(id, clean).catch((e) => {
+      setBackendError(messageOf(e));
+      void refreshDocuments();
+    });
+  }, [refreshDocuments]);
+
+  // Batch-move many documents at once (Vault multi-select). One atomic request;
+  // optimistic for every selected id, re-syncs from the server if it fails.
+  const moveDocuments = useCallback((ids: string[], folder: string | null) => {
+    const clean = folder && folder.trim() ? folder.trim() : null;
+    const idSet = new Set(ids);
+    setDocuments((prev) => prev.map((d) => (idSet.has(d.id) ? { ...d, folder: clean } : d)));
+    api.moveDocuments(ids, clean).catch((e) => {
+      setBackendError(messageOf(e));
+      void refreshDocuments();
+    });
+  }, [refreshDocuments]);
+
+  // Batch-delete many documents at once (Vault multi-select). Optimistic removal
+  // of all selected; re-syncs from the server if the request fails.
+  const deleteDocuments = useCallback((ids: string[]) => {
+    const idSet = new Set(ids);
+    setDocuments((prev) => prev.filter((d) => !idSet.has(d.id)));
+    api.deleteDocuments(ids).catch((e) => {
+      setBackendError(messageOf(e));
+      void refreshDocuments();
+    });
+  }, [refreshDocuments]);
 
   // -------- Chat: real SSE stream --------------------------------------------
   const sendMessage = useCallback(
@@ -526,7 +632,7 @@ export function MindvaultProvider({ children }: { children: ReactNode }) {
       try {
         for await (const evt of api.streamChat(threadId, text, { signal: ac.signal, agentic, deepSynthesis, inlineAttachments })) {
           if (evt.type === "sources") {
-            const sources: SourceRef[] = evt.sources.map((s) => ({ id: s.id, name: s.name, kind: s.kind }));
+            const sources: SourceRef[] = evt.sources.map((s) => ({ id: s.id, name: s.name, kind: s.kind, references: s.references, readInFull: s.readInFull, chunks: s.chunks }));
             patch((t) => ({
               ...t,
               messages: t.messages.map((m) => (m.id === assistantId ? { ...m, sources } : m)),
@@ -563,6 +669,15 @@ export function MindvaultProvider({ children }: { children: ReactNode }) {
                 }
                 return { ...m, steps };
               }),
+            }));
+          } else if (evt.type === "provenance") {
+            patch((t) => ({
+              ...t,
+              messages: t.messages.map((m) =>
+                m.id === assistantId
+                  ? { ...m, provenance: { claims: evt.claims, summary: evt.summary } }
+                  : m,
+              ),
             }));
           } else if (evt.type === "delta" && evt.phase === "thinking") {
             patch((t) => ({
@@ -676,12 +791,14 @@ export function MindvaultProvider({ children }: { children: ReactNode }) {
     try {
       for await (const evt of api.streamChat(threadId, lastUserText, { signal: ac.signal })) {
         if (evt.type === "sources") {
-          const sources: SourceRef[] = evt.sources.map((s) => ({ id: s.id, name: s.name, kind: s.kind }));
+          const sources: SourceRef[] = evt.sources.map((s) => ({ id: s.id, name: s.name, kind: s.kind, references: s.references, readInFull: s.readInFull, chunks: s.chunks }));
           patch((t) => ({ ...t, messages: t.messages.map((m) => (m.id === assistantId ? { ...m, sources } : m)) }));
         } else if (evt.type === "delta" && evt.phase === "thinking") {
           patch((t) => ({ ...t, messages: t.messages.map((m) => (m.id === assistantId ? { ...m, thinking: (m.thinking ?? "") + evt.text } : m)) }));
         } else if (evt.type === "delta" && evt.phase === "answer") {
           patch((t) => ({ ...t, messages: t.messages.map((m) => (m.id === assistantId ? { ...m, content: m.content + evt.text } : m)) }));
+        } else if (evt.type === "provenance") {
+          patch((t) => ({ ...t, messages: t.messages.map((m) => (m.id === assistantId ? { ...m, provenance: { claims: evt.claims, summary: evt.summary } } : m)) }));
         } else if (evt.type === "error") {
           patch((t) => ({ ...t, messages: t.messages.map((m) => (m.id === assistantId ? { ...m, content: m.content || `⚠️ ${evt.error}`, streaming: false } : m)) }));
           setBackendError(evt.error);
@@ -716,11 +833,15 @@ export function MindvaultProvider({ children }: { children: ReactNode }) {
         setActiveWorkspace: handleSetActiveWorkspace,
         createWorkspace,
         deleteWorkspace,
+        toggleWorkspaceStar,
         documents,
         uploads,
         enqueueFiles,
         deleteDocument,
         refreshDocuments,
+        moveDocument,
+        moveDocuments,
+        deleteDocuments,
         threads,
         workspaceThreads,
         activeThread,
@@ -729,6 +850,7 @@ export function MindvaultProvider({ children }: { children: ReactNode }) {
         createThread,
         renameThread,
         deleteThread,
+        toggleThreadStar,
         messages,
         sendMessage,
         regenerateLast,
@@ -758,6 +880,7 @@ function toThread(t: api.ApiThread): Thread {
     messages: [],
     createdAt: t.createdAt,
     updatedAt: t.updatedAt,
+    starred: t.starred,
   };
 }
 
@@ -766,7 +889,8 @@ function toChatMessage(m: api.ApiMessage): ChatMessage {
     id: m.id,
     role: m.role,
     content: m.content,
-    sources: m.sources?.map((s) => ({ id: s.id, name: s.name, kind: s.kind })),
+    sources: m.sources?.map((s) => ({ id: s.id, name: s.name, kind: s.kind, references: s.references, readInFull: s.readInFull, chunks: s.chunks })),
+    provenance: m.provenance,
     createdAt: m.createdAt,
   };
 }

@@ -13,6 +13,9 @@ import {
   MoreHorizontal,
   Pencil,
   Trash2,
+  Search,
+  Star,
+  X,
 } from "lucide-react";
 import { motion, AnimatePresence } from "framer-motion";
 import {
@@ -67,6 +70,7 @@ interface ThreadRowProps {
   onSelect: () => void;
   onRequestRename: () => void;
   onRequestDelete: () => void;
+  onToggleStar: () => void;
   renaming: boolean;
   onCommitRename: (next: string) => void;
   onCancelRename: () => void;
@@ -79,6 +83,7 @@ function ThreadRow({
   onSelect,
   onRequestRename,
   onRequestDelete,
+  onToggleStar,
   renaming,
   onCommitRename,
   onCancelRename,
@@ -160,7 +165,12 @@ function ThreadRow({
             className="flex-1 min-w-0 text-left px-2 py-1.5 relative z-10"
             title={thread.title}
           >
-            <span className="block truncate text-sm">{thread.title}</span>
+            <span className="flex items-center gap-1.5 min-w-0">
+              {thread.starred && (
+                <Star className="h-3 w-3 shrink-0 fill-current text-amber-500" />
+              )}
+              <span className="block truncate text-sm">{thread.title}</span>
+            </span>
           </button>
         )}
 
@@ -183,6 +193,10 @@ function ThreadRow({
               </button>
             </DropdownMenuTrigger>
             <DropdownMenuContent align="end" className="w-44">
+              <DropdownMenuItem onClick={onToggleStar} className="gap-2 text-sm">
+                <Star className={cn("h-3.5 w-3.5", thread.starred && "fill-current text-amber-500")} />
+                {thread.starred ? "Unstar Thread" : "Star Thread"}
+              </DropdownMenuItem>
               <DropdownMenuItem onClick={onRequestRename} className="gap-2 text-sm">
                 <Pencil className="h-3.5 w-3.5" />
                 Rename Thread
@@ -219,12 +233,14 @@ export function AppSidebar() {
     setActiveWorkspace,
     createWorkspace,
     deleteWorkspace,
+    toggleWorkspaceStar,
     workspaceThreads,
     activeThreadId,
     setActiveThread,
     createThread,
     renameThread,
     deleteThread,
+    toggleThreadStar,
     storageUsedMb,
     storageQuotaMb,
   } = useMindvault();
@@ -239,6 +255,19 @@ export function AppSidebar() {
 
   const [renamingId, setRenamingId] = useState<string | null>(null);
   const [pendingDelete, setPendingDelete] = useState<Thread | null>(null);
+  const [threadQuery, setThreadQuery] = useState("");
+
+  // Filter the loaded threads by title (case-insensitive). Purely client-side
+  // over what's already in the sidebar — no fetch, no server round-trip.
+  const normalizedThreadQuery = threadQuery.trim().toLowerCase();
+  const matchedThreads = normalizedThreadQuery
+    ? workspaceThreads.filter((t) => t.title.toLowerCase().includes(normalizedThreadQuery))
+    : workspaceThreads;
+  // Starred threads float to the top; recency order is preserved within each
+  // group (Array.prototype.sort is stable in modern engines).
+  const filteredThreads = [...matchedThreads].sort(
+    (a, b) => Number(b.starred) - Number(a.starred),
+  );
 
   const onSelectThread = (id: string) => {
     setActiveThread(id);
@@ -268,7 +297,7 @@ export function AppSidebar() {
     <Sidebar collapsible="icon" className="border-r border-sidebar-border">
       <SidebarHeader className="p-3">
         <div className="flex items-center gap-2 px-1 py-1">
-          <div className="h-8 w-8 rounded-lg bg-gradient-violet flex items-center justify-center">
+          <div className="h-8 w-8 rounded-lg bg-primary flex items-center justify-center">
             <Sparkles className="h-4 w-4 text-primary-foreground" />
           </div>
           {!collapsed && (
@@ -284,18 +313,26 @@ export function AppSidebar() {
             <DropdownMenuTrigger asChild>
               <button className="mt-3 w-full flex items-center justify-between gap-2 rounded-lg border border-sidebar-border bg-sidebar-accent/40 hover:bg-sidebar-accent transition px-3 py-2 text-left">
                 <span className="flex items-center gap-2 min-w-0">
-                  <span className="text-base">{activeWorkspace.emoji}</span>
                   <span className="truncate text-sm font-medium">{activeWorkspace.name}</span>
                 </span>
                 <ChevronsUpDown className="h-3.5 w-3.5 text-muted-foreground shrink-0" />
               </button>
             </DropdownMenuTrigger>
             <DropdownMenuContent align="start" className="w-56">
-              {workspaces.map((w) => (
+              {[...workspaces]
+                .sort((a, b) => Number(b.starred) - Number(a.starred))
+                .map((w) => (
                 <DropdownMenuItem key={w.id} onClick={() => setActiveWorkspace(w)} className="gap-2">
-                  <span>{w.emoji}</span>
                   <span className="flex-1 truncate">{w.name}</span>
-                  {w.id === activeWorkspace.id && <Check className="h-3.5 w-3.5" />}
+                  {w.id === activeWorkspace.id && <Check className="h-3.5 w-3.5 shrink-0" />}
+                  <button
+                    type="button"
+                    aria-label={w.starred ? `Unstar ${w.name}` : `Star ${w.name}`}
+                    onClick={(e) => { e.preventDefault(); e.stopPropagation(); toggleWorkspaceStar(w.id); }}
+                    className="-mr-1 h-6 w-6 inline-flex items-center justify-center rounded text-muted-foreground hover:text-amber-500 hover:bg-sidebar-border/60 transition-colors"
+                  >
+                    <Star className={cn("h-3.5 w-3.5", w.starred && "fill-current text-amber-500")} />
+                  </button>
                 </DropdownMenuItem>
               ))}
               <DropdownMenuSeparator />
@@ -375,6 +412,30 @@ export function AppSidebar() {
                 <span className="flex-1 truncate text-sm">New Thread</span>
               </button>
 
+              {workspaceThreads.length > 0 && (
+                <div className="relative mb-1.5">
+                  <Search className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-muted-foreground" />
+                  <input
+                    type="text"
+                    value={threadQuery}
+                    onChange={(e) => setThreadQuery(e.target.value)}
+                    placeholder="Search threads"
+                    aria-label="Search threads"
+                    className="w-full rounded-md border border-sidebar-border bg-sidebar-accent/30 py-1.5 pl-8 pr-7 text-sm text-sidebar-foreground placeholder:text-muted-foreground focus:outline-none focus:ring-1 focus:ring-primary/40"
+                  />
+                  {threadQuery && (
+                    <button
+                      type="button"
+                      onClick={() => setThreadQuery("")}
+                      aria-label="Clear search"
+                      className="absolute right-1.5 top-1/2 -translate-y-1/2 rounded p-0.5 text-muted-foreground transition-colors hover:text-sidebar-foreground"
+                    >
+                      <X className="h-3.5 w-3.5" />
+                    </button>
+                  )}
+                </div>
+              )}
+
               <div className="h-px bg-sidebar-border/60 mx-1 my-2" />
 
               <SidebarMenu>
@@ -382,9 +443,13 @@ export function AppSidebar() {
                   <div className="px-2.5 py-2 text-[11px] text-muted-foreground">
                     No threads yet. Start a new one above.
                   </div>
+                ) : filteredThreads.length === 0 ? (
+                  <div className="px-2.5 py-2 text-[11px] text-muted-foreground">
+                    No threads match “{threadQuery.trim()}”.
+                  </div>
                 ) : (
                   <AnimatePresence initial={false}>
-                    {workspaceThreads.map((t) => (
+                    {filteredThreads.map((t) => (
                       <motion.div
                         key={t.id}
                         initial={{ opacity: 0, y: -4 }}
@@ -400,6 +465,7 @@ export function AppSidebar() {
                           onSelect={() => onSelectThread(t.id)}
                           onRequestRename={() => setRenamingId(t.id)}
                           onRequestDelete={() => setPendingDelete(t)}
+                          onToggleStar={() => toggleThreadStar(t.id)}
                           onCommitRename={(next) => onCommitRename(t.id, next)}
                           onCancelRename={() => setRenamingId(null)}
                         />

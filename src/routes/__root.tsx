@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { useState } from "react";
+import { useState, useEffect } from "react";
 import {
   Outlet,
   Link,
@@ -14,15 +14,17 @@ import { SidebarProvider, SidebarTrigger } from "@/components/ui/sidebar";
 import { AppSidebar } from "@/components/AppSidebar";
 import { UploadVault } from "@/components/UploadVault";
 import { MindvaultProvider, useMindvault } from "@/context/MindvaultContext";
+import * as api from "@/lib/api/mindvault";
 import { TooltipProvider } from "@/components/ui/tooltip";
+import { Toaster } from "@/components/ui/sonner";
 import { cn } from "@/lib/utils";
+import { Sun, Moon } from "lucide-react";
 
 /** Shows the active workspace in the top header (real context, not a placeholder). */
 function WorkspaceBadge() {
   const { activeWorkspace } = useMindvault();
   return (
     <span className="flex items-center gap-1.5 min-w-0 text-xs">
-      <span className="text-sm leading-none">{activeWorkspace.emoji}</span>
       <span className="font-medium truncate text-foreground/90">{activeWorkspace.name}</span>
     </span>
   );
@@ -32,13 +34,13 @@ function NotFoundComponent() {
   return (
     <div className="flex min-h-screen items-center justify-center bg-background px-4">
       <div className="max-w-md text-center">
-        <h1 className="text-7xl font-bold text-gradient">404</h1>
+        <h1 className="text-7xl font-bold text-primary">404</h1>
         <h2 className="mt-4 text-xl font-semibold">Page not found</h2>
         <p className="mt-2 text-sm text-muted-foreground">
           That route doesn't live in this vault.
         </p>
         <div className="mt-6">
-          <Link to="/" className="inline-flex items-center justify-center rounded-md bg-gradient-violet px-4 py-2 text-sm font-medium text-primary-foreground shadow-glow">
+          <Link to="/" className="inline-flex items-center justify-center rounded-md bg-primary px-4 py-2 text-sm font-medium text-primary-foreground">
             Back to Chat
           </Link>
         </div>
@@ -58,7 +60,7 @@ function ErrorComponent({ error, reset }: { error: Error; reset: () => void }) {
         <div className="mt-6 flex justify-center gap-2">
           <button
             onClick={() => { router.invalidate(); reset(); }}
-            className="rounded-md bg-gradient-violet px-4 py-2 text-sm font-medium text-primary-foreground shadow-glow"
+            className="rounded-md bg-primary px-4 py-2 text-sm font-medium text-primary-foreground"
           >Try again</button>
           <a href="/" className="rounded-md border border-border px-4 py-2 text-sm">Go home</a>
         </div>
@@ -87,7 +89,7 @@ export const Route = createRootRouteWithContext<{ queryClient: QueryClient }>()(
       { rel: "stylesheet", href: appCss },
       { rel: "preconnect", href: "https://fonts.googleapis.com" },
       { rel: "preconnect", href: "https://fonts.gstatic.com", crossOrigin: "anonymous" },
-      { rel: "stylesheet", href: "https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap" },
+      { rel: "stylesheet", href: "https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500&family=Source+Serif+4:opsz,wght@8..60,400;8..60,500;8..60,600&display=swap" },
     ],
   }),
   shellComponent: RootShell,
@@ -96,15 +98,81 @@ export const Route = createRootRouteWithContext<{ queryClient: QueryClient }>()(
   errorComponent: ErrorComponent,
 });
 
+const themeInit = `try{var t=localStorage.getItem('mv-theme');if(t==='dark'){document.documentElement.classList.add('dark');}}catch(e){}`;
+
 function RootShell({ children }: { children: React.ReactNode }) {
   return (
-    <html lang="en" className="dark">
-      <head><HeadContent /></head>
+    <html lang="en" suppressHydrationWarning>
+      <head>
+        <script dangerouslySetInnerHTML={{ __html: themeInit }} />
+        <HeadContent />
+      </head>
       <body>
         {children}
         <Scripts />
       </body>
     </html>
+  );
+}
+
+function ThemeToggle() {
+  const [isDark, setIsDark] = useState(false);
+  useEffect(() => {
+    setIsDark(document.documentElement.classList.contains("dark"));
+  }, []);
+  const toggle = () => {
+    const next = !document.documentElement.classList.contains("dark");
+    document.documentElement.classList.toggle("dark", next);
+    try {
+      localStorage.setItem("mv-theme", next ? "dark" : "light");
+    } catch (e) {
+      /* ignore */
+    }
+    setIsDark(next);
+  };
+  return (
+    <button
+      type="button"
+      onClick={toggle}
+      aria-label="Toggle light or dark theme"
+      title="Toggle theme"
+      className="inline-flex h-8 w-8 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-surface-hover hover:text-foreground"
+    >
+      {isDark ? <Sun className="h-4 w-4" /> : <Moon className="h-4 w-4" />}
+    </button>
+  );
+}
+
+function LlmStatus() {
+  const [label, setLabel] = useState<{ provider: string; detail: string } | null>(null);
+  useEffect(() => {
+    let cancelled = false;
+    const load = () => {
+      api
+        .getSettings()
+        .then((s) => {
+          if (!cancelled) setLabel(api.llmLabel(s));
+        })
+        .catch(() => {
+          /* leave the pill hidden if settings can't be read */
+        });
+    };
+    load();
+    // Re-fetch when the provider is switched elsewhere (e.g. the composer
+    // switcher) so the header stays in sync without a page refresh.
+    const onChange = () => load();
+    window.addEventListener("mindvault:settings-changed", onChange);
+    return () => {
+      cancelled = true;
+      window.removeEventListener("mindvault:settings-changed", onChange);
+    };
+  }, []);
+  if (!label) return null;
+  return (
+    <div className="flex items-center gap-2 text-[11px] text-muted-foreground">
+      <span className="h-1.5 w-1.5 rounded-full bg-source-foreground animate-pulse" />
+      {label.provider} · {label.detail}
+    </div>
   );
 }
 
@@ -115,6 +183,7 @@ function RootComponent() {
     <QueryClientProvider client={queryClient}>
       <TooltipProvider delayDuration={150}>
         <MindvaultProvider>
+          <Toaster />
           <SidebarProvider>
             <div className="h-screen overflow-hidden flex w-full bg-background">
               <AppSidebar />
@@ -125,9 +194,9 @@ function RootComponent() {
                     <SidebarTrigger className="h-8 w-8" />
                     <WorkspaceBadge />
                   </div>
-                  <div className="flex items-center gap-2 text-[11px] text-muted-foreground">
-                    <span className="h-1.5 w-1.5 rounded-full bg-emerald-400 animate-pulse" />
-                    Ollama · localhost:11434
+                  <div className="flex items-center gap-2">
+                    <ThemeToggle />
+                    <LlmStatus />
                   </div>
                 </header>
 

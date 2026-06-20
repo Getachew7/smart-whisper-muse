@@ -20,29 +20,34 @@ export const Route = createFileRoute("/settings")({
 });
 
 type Provider = "CLOUD" | "LOCAL";
+type LlmProvider = "CLOUD" | "CEREBRAS" | "CUSTOM" | "LOCAL";
 type TProvider = "LOCAL" | "GEMINI" | "GROQ" | "DEEPGRAM";
 
-function Segmented({
+function Segmented<T extends string>({
   value,
   onChange,
+  options,
+  labels,
 }: {
-  value: Provider;
-  onChange: (v: Provider) => void;
+  value: T;
+  onChange: (v: T) => void;
+  options: readonly T[];
+  labels: Record<T, string>;
 }) {
   return (
     <div className="inline-flex rounded-lg border border-border bg-surface p-0.5">
-      {(["LOCAL", "CLOUD"] as Provider[]).map((opt) => (
+      {options.map((opt) => (
         <button
           key={opt}
           type="button"
           onClick={() => onChange(opt)}
           className={`px-3 py-1.5 text-xs font-medium rounded-md transition ${
             value === opt
-              ? "bg-gradient-violet text-primary-foreground shadow-glow"
+              ? "bg-primary text-primary-foreground"
               : "text-muted-foreground hover:text-foreground"
           }`}
         >
-          {opt === "LOCAL" ? "Local (Ollama)" : "Cloud (Google)"}
+          {labels[opt]}
         </button>
       ))}
     </div>
@@ -61,15 +66,60 @@ function Row({ title, desc, children }: { title: string; desc: string; children:
   );
 }
 
+// Per-provider "reading window": how much text the active model reads in one
+// pass, in characters. Shows a live ~token estimate so a value can be sanity-
+// checked against the model's documented window without anyone memorizing the
+// ~4-chars-per-token rule. Stored/sent as characters.
+function ContextRow({ value, onChange }: { value: string; onChange: (v: string) => void }) {
+  const n = parseInt(value, 10);
+  const tokens = Number.isFinite(n) && n > 0 ? `≈ ${Math.round(n / 4 / 1000)}k tokens` : "";
+  return (
+    <Row
+      title="Reading window"
+      desc="How much text the model can read at once (characters). Larger reads more per pass; bigger than the model's real window will overflow."
+    >
+      <div className="flex flex-col items-end gap-1">
+        <Input
+          value={value}
+          onChange={(e) => onChange(e.target.value)}
+          inputMode="numeric"
+          className="w-64 bg-surface border-border font-mono text-sm"
+        />
+        {tokens && <span className="text-[11px] text-muted-foreground">{tokens}</span>}
+      </div>
+    </Row>
+  );
+}
+
+// Parse a reading-window field to a positive int, or undefined to leave it
+// unchanged (blank/garbage shouldn't clobber a saved value).
+const ctxNum = (v: string): number | undefined => {
+  const n = parseInt(v, 10);
+  return Number.isFinite(n) && n > 0 ? n : undefined;
+};
+
 function SettingsPage() {
   const { activeWorkspace } = useMindvault();
   const [settings, setSettings] = useState<ApiSettings | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
 
   // editable fields
-  const [llmProvider, setLlmProvider] = useState<Provider>("CLOUD");
+  const [llmProvider, setLlmProvider] = useState<LlmProvider>("CLOUD");
   const [cloudModel, setCloudModel] = useState("");
   const [localModel, setLocalModel] = useState("");
+  const [cerebrasModel, setCerebrasModel] = useState("");
+  const [cerebrasKey, setCerebrasKey] = useState("");
+  const [hasCerebrasKey, setHasCerebrasKey] = useState(false);
+  const [cerebrasHint, setCerebrasHint] = useState("");
+  const [customModel, setCustomModel] = useState("");
+  const [customBaseUrl, setCustomBaseUrl] = useState("");
+  const [customKey, setCustomKey] = useState("");
+  const [hasCustomKey, setHasCustomKey] = useState(false);
+  const [customHint, setCustomHint] = useState("");
+  const [cloudCtx, setCloudCtx] = useState("");
+  const [cerebrasCtx, setCerebrasCtx] = useState("");
+  const [customCtx, setCustomCtx] = useState("");
+  const [localCtx, setLocalCtx] = useState("");
   const [embProvider, setEmbProvider] = useState<Provider>("LOCAL");
   const [cloudEmbModel, setCloudEmbModel] = useState("");
   const [embModel, setEmbModel] = useState("");
@@ -101,9 +151,20 @@ function SettingsPage() {
       try {
         const s = await api.getSettings();
         setSettings(s);
-        setLlmProvider((s.llmProvider as Provider) ?? "CLOUD");
+        setLlmProvider((s.llmProvider as LlmProvider) ?? "CLOUD");
         setCloudModel(s.cloudModel);
         setLocalModel(s.localModel);
+        setCerebrasModel(s.cerebrasModel);
+        setHasCerebrasKey(s.hasCerebrasKey);
+        setCerebrasHint(s.cerebrasKeyHint);
+        setCustomModel(s.customModel);
+        setCustomBaseUrl(s.customBaseUrl);
+        setHasCustomKey(s.hasCustomKey);
+        setCustomHint(s.customKeyHint);
+        setCloudCtx(String(s.cloudContextChars));
+        setCerebrasCtx(String(s.cerebrasContextChars));
+        setCustomCtx(String(s.customContextChars));
+        setLocalCtx(String(s.localContextChars));
         setEmbProvider((s.embeddingProvider as Provider) ?? "LOCAL");
         setInitialEmbProvider((s.embeddingProvider as Provider) ?? "LOCAL");
         setCloudEmbModel(s.cloudEmbeddingModel);
@@ -135,6 +196,9 @@ function SettingsPage() {
         llm_provider: llmProvider,
         cloud_model: cloudModel,
         local_model: localModel,
+        cerebras_model: cerebrasModel,
+        custom_model: customModel,
+        custom_base_url: customBaseUrl,
         embedding_provider: embProvider,
         cloud_embedding_model: cloudEmbModel,
         embedding_model: embModel,
@@ -146,14 +210,22 @@ function SettingsPage() {
         ingest_summary_enabled: ingestSummary,
         ...(groqKey.trim() ? { groq_api_key: groqKey.trim() } : {}),
         ...(deepgramKey.trim() ? { deepgram_api_key: deepgramKey.trim() } : {}),
+        ...(ctxNum(cloudCtx) ? { cloud_context_chars: ctxNum(cloudCtx) } : {}),
+        ...(ctxNum(cerebrasCtx) ? { cerebras_context_chars: ctxNum(cerebrasCtx) } : {}),
+        ...(ctxNum(customCtx) ? { custom_context_chars: ctxNum(customCtx) } : {}),
+        ...(ctxNum(localCtx) ? { local_context_chars: ctxNum(localCtx) } : {}),
         ollama_base_url: ollamaUrl,
       };
       if (apiKey.trim()) patch.google_api_key = apiKey.trim();
+      if (cerebrasKey.trim()) patch.cerebras_api_key = cerebrasKey.trim();
+      if (customKey.trim()) patch.custom_api_key = customKey.trim();
 
       const updated = await api.updateSettings(patch);
       setSettings(updated);
       setInitialEmbProvider(embProvider);
       setApiKey("");
+      setCerebrasKey("");
+      setCustomKey("");
       setSaved(true);
       setTimeout(() => setSaved(false), 2500);
     } catch (e) {
@@ -225,16 +297,53 @@ function SettingsPage() {
         <section className="mt-8 rounded-2xl border border-border bg-card p-6">
           <h2 className="text-xs uppercase tracking-[0.18em] text-muted-foreground">Language model</h2>
           <Row title="Provider" desc="Where chat responses are generated">
-            <Segmented value={llmProvider} onChange={setLlmProvider} />
+            <Segmented
+              value={llmProvider}
+              onChange={setLlmProvider}
+              options={["LOCAL", "CEREBRAS", "CUSTOM", "CLOUD"] as const}
+              labels={{ LOCAL: "Local (Ollama)", CEREBRAS: "Cerebras", CUSTOM: "Custom", CLOUD: "Cloud (Google)" }}
+            />
           </Row>
-          {llmProvider === "CLOUD" ? (
-            <Row title="Cloud model" desc="Google model name (e.g. gemma-4-31b-it)">
-              <Input value={cloudModel} onChange={(e) => setCloudModel(e.target.value)} className="w-64 bg-surface border-border font-mono text-sm" />
-            </Row>
-          ) : (
-            <Row title="Local model" desc="Ollama tag served on your machine (e.g. qwen2.5)">
-              <Input value={localModel} onChange={(e) => setLocalModel(e.target.value)} className="w-64 bg-surface border-border font-mono text-sm" />
-            </Row>
+          {llmProvider === "CLOUD" && (
+            <>
+              <Row title="Cloud model" desc="Google model name (e.g. gemma-4-31b-it)">
+                <Input value={cloudModel} onChange={(e) => setCloudModel(e.target.value)} className="w-64 bg-surface border-border font-mono text-sm" />
+              </Row>
+              <ContextRow value={cloudCtx} onChange={setCloudCtx} />
+            </>
+          )}
+          {llmProvider === "CEREBRAS" && (
+            <>
+              <Row title="Cerebras model" desc="Model id from your Cerebras console (e.g. llama-3.3-70b) — must match exactly">
+                <Input value={cerebrasModel} onChange={(e) => setCerebrasModel(e.target.value)} className="w-64 bg-surface border-border font-mono text-sm" />
+              </Row>
+              <Row title="Cerebras API key" desc={hasCerebrasKey ? `Currently set (${cerebrasHint}). Type to replace.` : "Free key at cloud.cerebras.ai — no card needed"}>
+                <Input type="password" value={cerebrasKey} onChange={(e) => setCerebrasKey(e.target.value)} placeholder={hasCerebrasKey ? "•••••••••• (unchanged)" : "Paste key"} className="w-64 bg-surface border-border font-mono text-sm" />
+              </Row>
+              <ContextRow value={cerebrasCtx} onChange={setCerebrasCtx} />
+            </>
+          )}
+          {llmProvider === "CUSTOM" && (
+            <>
+              <Row title="Endpoint URL" desc="Any OpenAI-compatible /v1 base URL (e.g. https://integrate.api.nvidia.com/v1)">
+                <Input value={customBaseUrl} onChange={(e) => setCustomBaseUrl(e.target.value)} placeholder="https://…/v1" className="w-64 bg-surface border-border font-mono text-sm" />
+              </Row>
+              <Row title="Model" desc="Model id this endpoint expects (e.g. deepseek-ai/deepseek-v4-flash)">
+                <Input value={customModel} onChange={(e) => setCustomModel(e.target.value)} className="w-64 bg-surface border-border font-mono text-sm" />
+              </Row>
+              <Row title="API key" desc={hasCustomKey ? `Currently set (${customHint}). Type to replace.` : "Bearer key for this endpoint (leave blank if none)"}>
+                <Input type="password" value={customKey} onChange={(e) => setCustomKey(e.target.value)} placeholder={hasCustomKey ? "•••••••••• (unchanged)" : "Paste key"} className="w-64 bg-surface border-border font-mono text-sm" />
+              </Row>
+              <ContextRow value={customCtx} onChange={setCustomCtx} />
+            </>
+          )}
+          {llmProvider === "LOCAL" && (
+            <>
+              <Row title="Local model" desc="Ollama tag served on your machine (e.g. qwen2.5)">
+                <Input value={localModel} onChange={(e) => setLocalModel(e.target.value)} className="w-64 bg-surface border-border font-mono text-sm" />
+              </Row>
+              <ContextRow value={localCtx} onChange={setLocalCtx} />
+            </>
           )}
         </section>
 
@@ -242,7 +351,12 @@ function SettingsPage() {
         <section className="mt-6 rounded-2xl border border-border bg-card p-6">
           <h2 className="text-xs uppercase tracking-[0.18em] text-muted-foreground">Embeddings</h2>
           <Row title="Provider" desc="Where document chunks are vectorized for retrieval">
-            <Segmented value={embProvider} onChange={setEmbProvider} />
+            <Segmented
+              value={embProvider}
+              onChange={setEmbProvider}
+              options={["LOCAL", "CLOUD"] as const}
+              labels={{ LOCAL: "Local (Ollama)", CLOUD: "Cloud (Google)" }}
+            />
           </Row>
           {embProvider === "CLOUD" ? (
             <Row title="Cloud model" desc="Google embedding model (768-dim)">
@@ -255,8 +369,8 @@ function SettingsPage() {
           )}
 
           {embProviderChanged && (
-            <div className="mt-4 rounded-xl border border-amber-500/40 bg-amber-500/10 p-4">
-              <div className="flex items-center gap-2 text-sm font-medium text-amber-300">
+            <div className="mt-4 rounded-xl border border-caution-foreground/30 bg-caution p-4">
+              <div className="flex items-center gap-2 text-sm font-medium text-caution-foreground">
                 <AlertTriangle className="h-4 w-4" /> Embedding provider changed
               </div>
               <p className="mt-1.5 text-xs leading-relaxed text-muted-foreground">
@@ -288,7 +402,7 @@ function SettingsPage() {
             <button
               type="button"
               onClick={() => setIngestSummary((v) => !v)}
-              className={`px-3 py-1.5 text-xs font-medium rounded-md border transition ${ingestSummary ? "bg-gradient-violet text-primary-foreground border-transparent" : "border-border text-muted-foreground hover:text-foreground"}`}
+              className={`px-3 py-1.5 text-xs font-medium rounded-md border transition ${ingestSummary ? "bg-primary text-primary-foreground border-transparent" : "border-border text-muted-foreground hover:text-foreground"}`}
             >
               {ingestSummary ? "On" : "Off"}
             </button>
@@ -310,7 +424,7 @@ function SettingsPage() {
                   onClick={() => setTranscriptionProvider(opt)}
                   className={`px-3 py-1.5 text-xs font-medium rounded-md transition ${
                     transcriptionProvider === opt
-                      ? "bg-gradient-violet text-primary-foreground shadow-glow"
+                      ? "bg-primary text-primary-foreground"
                       : "text-muted-foreground hover:text-foreground"
                   }`}
                 >
@@ -355,7 +469,7 @@ function SettingsPage() {
                 <button
                   type="button"
                   onClick={() => setDeepgramDiarize((v) => !v)}
-                  className={`px-3 py-1.5 text-xs font-medium rounded-md border transition ${deepgramDiarize ? "bg-gradient-violet text-primary-foreground border-transparent" : "border-border text-muted-foreground hover:text-foreground"}`}
+                  className={`px-3 py-1.5 text-xs font-medium rounded-md border transition ${deepgramDiarize ? "bg-primary text-primary-foreground border-transparent" : "border-border text-muted-foreground hover:text-foreground"}`}
                 >
                   {deepgramDiarize ? "On" : "Off"}
                 </button>
@@ -399,7 +513,7 @@ function SettingsPage() {
             type="button"
             onClick={onSave}
             disabled={saving}
-            className="inline-flex items-center gap-1.5 rounded-lg bg-gradient-violet text-primary-foreground shadow-glow px-4 py-2 text-sm disabled:opacity-50"
+            className="inline-flex items-center gap-1.5 rounded-lg bg-primary text-primary-foreground px-4 py-2 text-sm disabled:opacity-50"
           >
             {saving ? <Loader2 className="h-4 w-4 animate-spin" /> : saved ? <Check className="h-4 w-4" /> : <Save className="h-4 w-4" />}
             {saved ? "Saved" : "Save changes"}

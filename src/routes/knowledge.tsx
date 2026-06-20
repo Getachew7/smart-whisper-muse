@@ -1,7 +1,7 @@
 import { createFileRoute } from "@tanstack/react-router";
 import { motion } from "framer-motion";
 import { FileText, FileAudio, FileVideo, Search, Plus } from "lucide-react";
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { useMindvault, Document, FileKind } from "@/context/MindvaultContext";
 import { Input } from "@/components/ui/input";
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
@@ -36,18 +36,20 @@ function relativeTime(ts: number) {
 }
 
 const CATEGORY_COLORS: Record<string, string> = {
-  Finance: "bg-emerald-500/15 text-emerald-300 border-emerald-500/30",
-  "Meeting Notes": "bg-sky-500/15 text-sky-300 border-sky-500/30",
-  Strategy: "bg-violet-500/15 text-violet-300 border-violet-500/30",
-  Engineering: "bg-amber-500/15 text-amber-300 border-amber-500/30",
-  Research: "bg-pink-500/15 text-pink-300 border-pink-500/30",
-  Personal: "bg-cyan-500/15 text-cyan-300 border-cyan-500/30",
+  Finance: "bg-[#e8ebe0] text-[#4f6138] border-[#d0d6c4]",
+  "Meeting Notes": "bg-[#e4e7ec] text-[#4b566a] border-[#cfd4dc]",
+  Strategy: "bg-[#ece4ec] text-[#62506a] border-[#d8cdd8]",
+  Engineering: "bg-[#f1e9d8] text-[#6e5a2f] border-[#e0d4ba]",
+  Research: "bg-[#efe2e0] text-[#6e4a47] border-[#dccccb]",
+  Personal: "bg-[#dfeae8] text-[#3f5f5a] border-[#cadcd8]",
   General: "bg-muted text-muted-foreground border-border",
 };
 
-function DocCard({ doc, index }: { doc: Document; index: number }) {
+function DocCard({ doc, index, tinted }: { doc: Document; index: number; tinted: boolean }) {
   const Icon = iconFor(doc.kind);
-  const catClass = CATEGORY_COLORS[doc.category] ?? CATEGORY_COLORS.General;
+  const catClass = tinted
+    ? CATEGORY_COLORS[doc.category] ?? CATEGORY_COLORS.General
+    : CATEGORY_COLORS.General;
   return (
     <motion.article
       layout
@@ -55,7 +57,7 @@ function DocCard({ doc, index }: { doc: Document; index: number }) {
       animate={{ opacity: 1, y: 0 }}
       transition={{ delay: Math.min(index * 0.03, 0.4) }}
       whileHover={{ y: -3 }}
-      className="group rounded-2xl border border-border bg-card p-4 hover:border-primary/40 hover:shadow-glow transition-all"
+      className="group rounded-2xl border border-border bg-card p-4 hover:border-primary/40 transition-all"
     >
       <div className="flex items-start justify-between gap-3">
         <div className="h-9 w-9 rounded-lg bg-surface border border-border flex items-center justify-center">
@@ -80,6 +82,28 @@ function KnowledgePage() {
   const [query, setQuery] = useState("");
   const [filter, setFilter] = useState<"all" | FileKind>("all");
 
+  // Reversible category tints. Default on; read the saved preference on the
+  // client only (keeps SSR output stable, avoids a hydration mismatch).
+  const [tinted, setTinted] = useState(true);
+  useEffect(() => {
+    try {
+      const v = localStorage.getItem("mv-category-tint");
+      if (v !== null) setTinted(v === "1");
+    } catch {
+      /* ignore */
+    }
+  }, []);
+  const toggleTint = () =>
+    setTinted((prev) => {
+      const next = !prev;
+      try {
+        localStorage.setItem("mv-category-tint", next ? "1" : "0");
+      } catch {
+        /* ignore */
+      }
+      return next;
+    });
+
   const filtered = useMemo(() => {
     return documents.filter((d) => {
       if (filter !== "all" && d.kind !== filter) return false;
@@ -93,10 +117,10 @@ function KnowledgePage() {
       <div className="max-w-6xl mx-auto px-8 py-10">
         <div className="flex items-end justify-between gap-4 mb-8">
           <div>
-            <h1 className="text-3xl font-semibold tracking-tight">Knowledge Base</h1>
+            <h1 className="font-serif text-3xl font-medium tracking-tight">Knowledge Base</h1>
             <p className="mt-1.5 text-sm text-muted-foreground">{documents.length} documents indexed in your private vault.</p>
           </div>
-          <button className="hidden sm:inline-flex items-center gap-1.5 rounded-lg bg-gradient-violet text-primary-foreground shadow-glow px-3 py-2 text-sm">
+          <button className="hidden sm:inline-flex items-center gap-1.5 rounded-lg bg-primary text-primary-foreground px-3 py-2 text-sm">
             <Plus className="h-3.5 w-3.5" /> New collection
           </button>
         </div>
@@ -115,11 +139,21 @@ function KnowledgePage() {
               <TabsTrigger value="video">Video</TabsTrigger>
             </TabsList>
           </Tabs>
+          <button
+            type="button"
+            onClick={toggleTint}
+            aria-pressed={tinted}
+            title={tinted ? "Category colors on — click for a neutral look" : "Category colors off — click to tint"}
+            className="inline-flex items-center gap-1.5 rounded-lg border border-border bg-surface px-3 h-10 text-sm text-muted-foreground hover:text-foreground transition-colors shrink-0"
+          >
+            <span className={`h-3 w-3 rounded-full border ${tinted ? "bg-[#e8ebe0] border-[#d0d6c4]" : "bg-muted border-border"}`} />
+            {tinted ? "Tinted" : "Neutral"}
+          </button>
         </div>
 
         {filtered.length === 0 ? (
           <div className="rounded-2xl border border-dashed border-border p-12 text-center">
-            <div className="mx-auto h-12 w-12 rounded-xl bg-gradient-violet/20 border border-primary/30 flex items-center justify-center mb-3">
+            <div className="mx-auto h-12 w-12 rounded-xl bg-primary/20 border border-primary/30 flex items-center justify-center mb-3">
               <FileText className="h-5 w-5 text-primary" />
             </div>
             <div className="text-sm font-medium">No documents match</div>
@@ -127,7 +161,7 @@ function KnowledgePage() {
           </div>
         ) : (
           <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-3 gap-4">
-            {filtered.map((d, i) => <DocCard key={d.id} doc={d} index={i} />)}
+            {filtered.map((d, i) => <DocCard key={d.id} doc={d} index={i} tinted={tinted} />)}
           </div>
         )}
       </div>

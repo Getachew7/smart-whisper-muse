@@ -8,8 +8,50 @@ import React from "react";
  * chat answers, styled like Claude/ChatGPT.
  */
 
+/* ---- minimal LaTeX → unicode, for the `$\rightarrow$`-style math LLMs emit ---- */
+const LATEX_SYMBOLS: Record<string, string> = {
+  rightarrow: "→", longrightarrow: "→", to: "→", mapsto: "↦", Rightarrow: "⇒",
+  leftarrow: "←", longleftarrow: "←", Leftarrow: "⇐",
+  leftrightarrow: "↔", Leftrightarrow: "⇔", uparrow: "↑", downarrow: "↓",
+  times: "×", div: "÷", cdot: "·", ast: "∗", pm: "±", mp: "∓",
+  leq: "≤", le: "≤", geq: "≥", ge: "≥", neq: "≠", ne: "≠",
+  approx: "≈", equiv: "≡", sim: "∼", propto: "∝",
+  infty: "∞", sum: "∑", prod: "∏", int: "∫", partial: "∂", nabla: "∇", sqrt: "√",
+  alpha: "α", beta: "β", gamma: "γ", delta: "δ", epsilon: "ε", varepsilon: "ε",
+  theta: "θ", lambda: "λ", mu: "μ", nu: "ν", pi: "π", rho: "ρ", sigma: "σ",
+  tau: "τ", phi: "φ", chi: "χ", psi: "ψ", omega: "ω",
+  Delta: "Δ", Gamma: "Γ", Theta: "Θ", Lambda: "Λ", Sigma: "Σ", Phi: "Φ",
+  Psi: "Ψ", Omega: "Ω", Pi: "Π",
+  bullet: "•", star: "★", dots: "…", ldots: "…", cdots: "⋯",
+  rightarrowfill: "→", Longrightarrow: "⇒",
+};
+
+function convertMath(inner: string): string {
+  return inner
+    .replace(/\\([a-zA-Z]+)/g, (_m, cmd: string) => LATEX_SYMBOLS[cmd] ?? cmd)
+    .replace(/[{}\\$]/g, "")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+function delatex(text: string): string {
+  if (text.indexOf("$") === -1 && text.indexOf("\\") === -1) return text;
+  return (
+    text
+      // Inline math spans that contain an actual command (a backslash), so plain
+      // prices like "$5" or "$1,000" are left untouched.
+      .replace(/\$([^$]*\\[^$]*)\$/g, (_m, inner: string) => convertMath(inner))
+      // Bare commands the model sometimes emits without $…$ delimiters.
+      .replace(
+        /\\(rightarrow|longrightarrow|to|leftarrow|leftrightarrow|Rightarrow|Leftarrow|uparrow|downarrow|times|div|cdot|leq|geq|neq|approx|equiv|pm|infty|ldots|cdots|dots)\b/g,
+        (_m, cmd: string) => LATEX_SYMBOLS[cmd] ?? _m,
+      )
+  );
+}
+
 /* ---- inline formatting: bold / italic / code, applied to a text string ---- */
 function renderInline(text: string, keyBase: string): React.ReactNode[] {
+  text = delatex(text);
   const nodes: React.ReactNode[] = [];
   // Tokenize on `code`, **bold**, *italic* / _italic_
   const regex = /(`[^`]+`)|(\*\*[^*]+\*\*)|(\*[^*]+\*)|(_[^_]+_)/g;
@@ -170,8 +212,8 @@ function parseBlocks(src: string): Block[] {
 }
 
 const HEADING_CLASS: Record<number, string> = {
-  1: "text-[1.35rem] font-semibold mt-6 mb-2.5 tracking-tight text-foreground first:mt-0",
-  2: "text-[1.15rem] font-semibold mt-5 mb-2 tracking-tight text-foreground first:mt-0",
+  1: "text-[1.35rem] font-serif font-medium mt-6 mb-2.5 tracking-tight text-foreground first:mt-0",
+  2: "text-[1.15rem] font-serif font-medium mt-5 mb-2 tracking-tight text-foreground first:mt-0",
   3: "text-[1rem] font-semibold mt-4 mb-1.5 text-foreground first:mt-0",
   4: "text-[0.95rem] font-semibold mt-3.5 mb-1 text-foreground first:mt-0",
   5: "text-[0.9rem] font-semibold mt-3 mb-1 text-foreground first:mt-0",
@@ -230,7 +272,7 @@ export function Markdown({ content }: { content: string }) {
             );
           case "code":
             return (
-              <pre key={key} className="rounded-xl bg-[oklch(0.16_0.01_265)] border border-border/70 p-4 overflow-x-auto text-[13px] font-mono leading-[1.6] text-foreground/90">
+              <pre key={key} className="rounded-xl bg-muted border border-border/70 p-4 overflow-x-auto text-[13px] font-mono leading-[1.6] text-foreground/90">
                 <code>{b.lines.join("\n")}</code>
               </pre>
             );

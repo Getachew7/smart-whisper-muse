@@ -179,7 +179,7 @@ export function UploadVault({
                           <div className="text-[12.5px] truncate">{u.name}</div>
                           <div className="mt-0.5 flex items-center gap-1.5">
                             {done ? (
-                              <CheckCircle2 className="h-3 w-3 text-emerald-400/80" />
+                              <CheckCircle2 className="h-3 w-3 text-source-foreground" />
                             ) : failed ? (
                               <span className="h-3 w-3 rounded-full bg-destructive/70 shrink-0" />
                             ) : (
