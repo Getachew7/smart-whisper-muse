@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, FormEvent, DragEvent } from "react";
+import { useEffect, useRef, useState, FormEvent, DragEvent, ReactNode } from "react";
 import { motion, AnimatePresence } from "framer-motion";
 import { ChevronDown, Send, Paperclip, Cpu, Mic, Sparkles, FileText, FileAudio, FileVideo, FileImage, Square, Copy, Check, RotateCcw, X, Pencil, Telescope, Search, BookOpen, ListTree, Loader2, ShieldAlert, ShieldCheck, Download } from "lucide-react";
 import { useMindvault, ChatMessage, FileKind, AgentStep, SourceRef } from "@/context/MindvaultContext";
@@ -200,46 +200,59 @@ function MessageBlock({
         )}
 
         {!msg.streaming && msg.content && (
-          <div className={cn(
-            "flex items-start justify-between gap-3 pt-1 transition-opacity",
-            isLast ? "opacity-100" : "opacity-0 group-hover:opacity-100 focus-within:opacity-100",
-          )}>
-            {/* Actions — bottom-left */}
-            <MessageActions
-              content={msg.content}
-              canRegenerate={!!isLast && !isStreaming}
-              onRegenerate={onRegenerate}
-            />
-
-            {/* Sources — right side, collapses overflow behind "+N more" */}
-            {msg.sources && msg.sources.length > 0 && (
-              <SourceList sources={msg.sources} query={query} onOpenDocument={onOpenDocument} />
-            )}
-          </div>
+          isLast ? (
+            // Active message: show actions + sources immediately (it's the bottom
+            // of the thread, so there's no gap to collapse).
+            <div className="flex items-start justify-between gap-3 pt-1">
+              <MessageActions
+                content={msg.content}
+                canRegenerate={!!isLast && !isStreaming}
+                onRegenerate={onRegenerate}
+              />
+              {msg.sources && msg.sources.length > 0 && (
+                <SourceList sources={msg.sources} query={query} onOpenDocument={onOpenDocument} />
+              )}
+            </div>
+          ) : (
+            // Older messages: collapse to zero height so the thread stays tight,
+            // expand on hover.
+            <HoverReveal>
+              <div className="flex items-start justify-between gap-3 pt-1">
+                <MessageActions
+                  content={msg.content}
+                  canRegenerate={!!isLast && !isStreaming}
+                  onRegenerate={onRegenerate}
+                />
+                {msg.sources && msg.sources.length > 0 && (
+                  <SourceList sources={msg.sources} query={query} onOpenDocument={onOpenDocument} />
+                )}
+              </div>
+            </HoverReveal>
+          )
         )}
 
         {/* Claim-level provenance: each sentence mapped to its supporting passage,
-            unsupported claims flagged. Revealed only on message hover (like the
-            actions and "not grounded" note) so the resting view stays quiet;
-            focus-within keeps it open once expanded. Present only when the answer
-            made groundable claims (never on a refusal). */}
+            unsupported claims flagged. Collapsed to zero height at rest (so it adds
+            no gap) and expanded on hover; focus-within keeps it open once expanded.
+            Present only when the answer made groundable claims (never on a refusal). */}
         {!msg.streaming && msg.provenance && msg.provenance.claims.length > 0 && (
-          <div className="opacity-0 group-hover:opacity-100 focus-within:opacity-100 transition-opacity">
+          <HoverReveal>
             <ProvenancePanel provenance={msg.provenance} query={query} />
-          </div>
+          </HoverReveal>
         )}
 
         {/* Verification note: an answer that cited no source isn't grounded in the
-            vault. Revealed only on hover (like the copy/regenerate actions) and
-            styled as a quiet affordance, so it informs without crying wolf. */}
+            vault. Collapsed at rest, revealed on hover — informs without crying wolf. */}
         {!msg.streaming && msg.content && (!msg.sources || msg.sources.length === 0) && (
-          <div
-            className="mt-1.5 inline-flex items-center gap-1.5 text-[11px] text-muted-foreground opacity-0 group-hover:opacity-100 focus-within:opacity-100 transition-opacity"
-            title="This answer didn't cite any of your documents — verify it independently."
-          >
-            <ShieldAlert className="h-3 w-3 shrink-0" />
-            Not grounded in your vault
-          </div>
+          <HoverReveal>
+            <div
+              className="mt-1.5 inline-flex items-center gap-1.5 text-[11px] text-muted-foreground"
+              title="This answer didn't cite any of your documents — verify it independently."
+            >
+              <ShieldAlert className="h-3 w-3 shrink-0" />
+              Not grounded in your vault
+            </div>
+          </HoverReveal>
         )}
       </div>
     </motion.div>
@@ -360,6 +373,18 @@ function SourceList({
           {expanded ? "Show less" : `+${overflow} more`}
         </button>
       )}
+    </div>
+  );
+}
+
+/* Wraps a hover-revealed affordance so that, when hidden, it collapses to zero
+   height instead of reserving an empty slot — keeping messages tightly stacked at
+   rest. On hover (or focus-within, once interacted) it expands smoothly into place.
+   Uses the grid-template-rows 0fr→1fr technique for a height transition to auto. */
+function HoverReveal({ children }: { children: ReactNode }) {
+  return (
+    <div className="grid grid-rows-[0fr] transition-[grid-template-rows] duration-200 ease-out group-hover:grid-rows-[1fr] focus-within:grid-rows-[1fr]">
+      <div className="overflow-hidden">{children}</div>
     </div>
   );
 }
