@@ -4,6 +4,7 @@ import { ScrollText, FileText, Check, Search, X } from "lucide-react";
 import { useMindvault } from "@/context/MindvaultContext";
 import * as api from "@/lib/api/mindvault";
 import type { LedgerData, LedgerItem, LedgerAction } from "@/lib/api/mindvault";
+import { DocReader, OpenDoc } from "@/components/DocReader";
 import { cn } from "@/lib/utils";
 
 export const Route = createFileRoute("/ledger")({
@@ -23,27 +24,31 @@ export const Route = createFileRoute("/ledger")({
 
 type Tab = "decisions" | "actions" | "facts";
 
-// A grounded source pill, styled with the `source` token (matches how sources
-// render elsewhere). Becomes click-to-open once feature #4 lands.
-function SourceChip({ filename }: { filename: string }) {
+// A grounded source pill, styled with the `source` token. Click to open the full
+// meeting in the reader, scrolled to the cited text where possible.
+function SourceChip({ filename, onOpen }: { filename: string; onOpen?: () => void }) {
   return (
-    <span
-      className="inline-flex max-w-[16rem] items-center gap-1 rounded-md bg-source px-1.5 py-0.5 text-[11px] text-source-foreground"
-      title={filename}
+    <button
+      type="button"
+      onClick={onOpen}
+      title={`Open ${filename}`}
+      className="inline-flex max-w-[16rem] items-center gap-1 rounded-md bg-source px-1.5 py-0.5 text-[11px] text-source-foreground transition-colors hover:bg-source-foreground/15"
     >
       <FileText className="h-3 w-3 shrink-0" />
       <span className="truncate">{filename}</span>
-    </span>
+    </button>
   );
 }
 
 function ItemRow({
   item,
   done,
+  onOpenSource,
   children,
 }: {
   item: LedgerItem;
   done?: boolean;
+  onOpenSource?: () => void;
   children?: ReactNode;
 }) {
   return (
@@ -61,7 +66,7 @@ function ItemRow({
         <div className="mt-1.5 flex flex-wrap items-center gap-2 text-[11px] text-muted-foreground">
           <span className="tabular-nums">{item.date || "undated"}</span>
           <span className="text-muted-foreground/50">·</span>
-          <SourceChip filename={item.source.filename} />
+          <SourceChip filename={item.source.filename} onOpen={onOpenSource} />
         </div>
       </div>
     </li>
@@ -76,6 +81,15 @@ function LedgerPage() {
   const [tab, setTab] = useState<Tab>("decisions");
   const [query, setQuery] = useState("");
   const [doneKeys, setDoneKeys] = useState<Set<string>>(new Set());
+  const [openDoc, setOpenDoc] = useState<OpenDoc | null>(null);
+
+  const openSource = (item: LedgerItem) =>
+    setOpenDoc({
+      documentId: item.source.documentId,
+      filename: item.source.filename,
+      targets: item.text ? [item.text] : [],
+      query: query.trim() || undefined,
+    });
 
   useEffect(() => {
     if (!activeWorkspace.id) return; // wait for the workspace to resolve (avoids //ledger 404)
@@ -217,7 +231,12 @@ function LedgerPage() {
                     ? (visible as LedgerAction[]).map((a) => {
                         const isDone = doneKeys.has(a.key);
                         return (
-                          <ItemRow key={a.key} item={a} done={isDone}>
+                          <ItemRow
+                            key={a.key}
+                            item={a}
+                            done={isDone}
+                            onOpenSource={() => openSource(a)}
+                          >
                             <button
                               type="button"
                               onClick={() => toggleDone(a.key)}
@@ -234,13 +253,17 @@ function LedgerPage() {
                           </ItemRow>
                         );
                       })
-                    : visible.map((i, idx) => <ItemRow key={idx} item={i} />)}
+                    : visible.map((i, idx) => (
+                        <ItemRow key={idx} item={i} onOpenSource={() => openSource(i)} />
+                      ))}
                 </ul>
               )}
             </div>
           </>
         )}
       </div>
+
+      <DocReader doc={openDoc} onClose={() => setOpenDoc(null)} />
     </div>
   );
 }

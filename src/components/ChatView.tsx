@@ -237,7 +237,7 @@ function MessageBlock({
             Present only when the answer made groundable claims (never on a refusal). */}
         {!msg.streaming && msg.provenance && msg.provenance.claims.length > 0 && (
           <HoverReveal>
-            <ProvenancePanel provenance={msg.provenance} query={query} />
+            <ProvenancePanel provenance={msg.provenance} query={query} onOpenDocument={onOpenDocument} />
           </HoverReveal>
         )}
 
@@ -398,9 +398,11 @@ function HoverReveal({ children }: { children: ReactNode }) {
 function ProvenancePanel({
   provenance,
   query,
+  onOpenDocument,
 }: {
   provenance: { claims: api.ProvenanceClaim[]; summary: api.ProvenanceSummary };
   query?: string;
+  onOpenDocument?: (d: OpenDoc) => void;
 }) {
   const { claims, summary } = provenance;
   if (!claims || claims.length === 0) return null;
@@ -450,8 +452,33 @@ function ProvenancePanel({
                 {c.grounded ? (
                   <div className="mt-1.5 space-y-1.5">
                     <div className="flex items-center gap-1.5 text-[11px] text-muted-foreground">
-                      <FileText className="h-3 w-3 shrink-0 text-source-foreground/70" />
-                      <span className="truncate" title={c.source}>{c.source}</span>
+                      {onOpenDocument && c.source_id ? (
+                        <button
+                          type="button"
+                          onClick={() =>
+                            onOpenDocument({
+                              documentId: c.source_id!,
+                              filename: c.source,
+                              targets: c.excerpt ? [c.excerpt] : [],
+                              query,
+                            })
+                          }
+                          title={`Open ${c.source}`}
+                          className="inline-flex min-w-0 items-center gap-1.5 text-source-foreground transition-colors hover:text-source-foreground/70"
+                        >
+                          <FileText className="h-3 w-3 shrink-0" />
+                          <span className="truncate underline-offset-2 hover:underline">
+                            {c.source}
+                          </span>
+                        </button>
+                      ) : (
+                        <>
+                          <FileText className="h-3 w-3 shrink-0 text-source-foreground/70" />
+                          <span className="truncate" title={c.source}>
+                            {c.source}
+                          </span>
+                        </>
+                      )}
                       <span className="shrink-0 text-muted-foreground/60">
                         · {((c.confidence ?? 0) * 100).toFixed(1)}% match
                       </span>

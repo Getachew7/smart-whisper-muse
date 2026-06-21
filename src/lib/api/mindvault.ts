@@ -724,6 +724,7 @@ export const reembedWorkspace = async (
 export interface ProvenanceClaim {
   claim: string;
   source: string;       // supporting document filename ("" if none)
+  source_id?: string;   // supporting document id (for opening in the reader)
   excerpt: string;      // the supporting clause within that document
   confidence: number;   // 0..1
   grounded: boolean;    // false => flagged as unsupported
