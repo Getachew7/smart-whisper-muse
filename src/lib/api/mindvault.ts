@@ -443,6 +443,48 @@ export const setActionState = async (
     body: JSON.stringify({ key, done }),
   });
 
+// ---- Timeline: chronological trace of a topic across meetings -------------
+interface WireTimelineEntry {
+  date: string;
+  text: string;
+  kind: string;
+  source: { document_id: string; filename: string };
+  score: number;
+}
+interface WireTimeline {
+  workspace_id: string;
+  query: string;
+  entries: WireTimelineEntry[];
+}
+
+export interface TimelineEntry {
+  date: string;
+  text: string;
+  kind: string; // "decision" | "fact" | "action"
+  source: { documentId: string; filename: string };
+  score: number;
+}
+export interface TimelineData {
+  query: string;
+  entries: TimelineEntry[];
+}
+
+export const getTimeline = async (workspaceId: string, q: string): Promise<TimelineData> => {
+  const d = await http<WireTimeline>(
+    `/api/workspaces/${encodeURIComponent(workspaceId)}/timeline?q=${encodeURIComponent(q)}`,
+  );
+  return {
+    query: d.query,
+    entries: d.entries.map((e) => ({
+      date: e.date,
+      text: e.text,
+      kind: e.kind,
+      source: { documentId: e.source.document_id, filename: e.source.filename },
+      score: e.score,
+    })),
+  };
+};
+
 export const getDocumentStatus = async (
   documentId: string,
 ): Promise<{ id: string; status: string; chunkCount: number } | { notFound: true }> => {
