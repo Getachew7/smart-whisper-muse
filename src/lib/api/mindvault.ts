@@ -378,6 +378,71 @@ export const getAnalytics = async (workspaceId: string): Promise<AnalyticsData> 
   };
 };
 
+// ---- The Ledger: aggregated decisions / action items / facts -------------
+interface WireLedgerItem {
+  text: string;
+  date: string;
+  source: { document_id: string; filename: string };
+}
+interface WireLedgerAction extends WireLedgerItem {
+  key: string;
+  done: boolean;
+}
+interface WireLedger {
+  workspace_id: string;
+  meetings: number;
+  people: string[];
+  decisions: WireLedgerItem[];
+  actions: WireLedgerAction[];
+  facts: WireLedgerItem[];
+}
+
+export interface LedgerItem {
+  text: string;
+  date: string;
+  source: { documentId: string; filename: string };
+}
+export interface LedgerAction extends LedgerItem {
+  key: string;
+  done: boolean;
+}
+export interface LedgerData {
+  meetings: number;
+  people: string[];
+  decisions: LedgerItem[];
+  actions: LedgerAction[];
+  facts: LedgerItem[];
+}
+
+const mapLedgerItem = (x: WireLedgerItem): LedgerItem => ({
+  text: x.text,
+  date: x.date,
+  source: { documentId: x.source.document_id, filename: x.source.filename },
+});
+
+export const getLedger = async (workspaceId: string): Promise<LedgerData> => {
+  const d = await http<WireLedger>(
+    `/api/workspaces/${encodeURIComponent(workspaceId)}/ledger`,
+  );
+  return {
+    meetings: d.meetings,
+    people: d.people,
+    decisions: d.decisions.map(mapLedgerItem),
+    actions: d.actions.map((x) => ({ ...mapLedgerItem(x), key: x.key, done: x.done })),
+    facts: d.facts.map(mapLedgerItem),
+  };
+};
+
+export const setActionState = async (
+  workspaceId: string,
+  key: string,
+  done: boolean,
+): Promise<{ key: string; done: boolean }> =>
+  http(`/api/workspaces/${encodeURIComponent(workspaceId)}/ledger/action`, {
+    method: "POST",
+    body: JSON.stringify({ key, done }),
+  });
+
 export const getDocumentStatus = async (
   documentId: string,
 ): Promise<{ id: string; status: string; chunkCount: number } | { notFound: true }> => {

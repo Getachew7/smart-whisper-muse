@@ -768,9 +768,30 @@ function ChatTranscript({
   onOpenDocument?: (d: OpenDoc) => void;
 }) {
   const scrollRef = useRef<HTMLDivElement>(null);
+  const [atBottom, setAtBottom] = useState(true);
+  const atBottomRef = useRef(true);
 
-  useEffect(() => {
+  // Track distance from the bottom so we can (a) show a jump-to-latest button when
+  // the user has scrolled up, and (b) avoid yanking them back down mid-read.
+  const handleScroll = () => {
+    const el = scrollRef.current;
+    if (!el) return;
+    const distanceFromBottom = el.scrollHeight - el.scrollTop - el.clientHeight;
+    const near = distanceFromBottom < 80;
+    atBottomRef.current = near;
+    setAtBottom(near);
+  };
+
+  const scrollToBottom = () => {
     scrollRef.current?.scrollTo({ top: scrollRef.current.scrollHeight, behavior: "smooth" });
+  };
+
+  // Auto-follow new messages ONLY when the user is already near the bottom; if
+  // they've scrolled up to read history, leave their position and show the button.
+  useEffect(() => {
+    if (atBottomRef.current) {
+      scrollRef.current?.scrollTo({ top: scrollRef.current.scrollHeight, behavior: "smooth" });
+    }
   }, [messages]);
 
   // Last assistant message gets always-visible actions + the regenerate button.
@@ -780,8 +801,9 @@ function ChatTranscript({
   const lastUserId = [...messages].reverse().find((m) => m.role === "user")?.id;
 
   return (
-    <div ref={scrollRef} className="flex-1 min-h-0 overflow-y-auto">
-      <div className="max-w-3xl mx-auto px-6 py-8">
+    <div className="relative flex-1 min-h-0">
+      <div ref={scrollRef} onScroll={handleScroll} className="h-full overflow-y-auto">
+        <div className="max-w-3xl mx-auto px-6 py-8">
         {messages.length === 0 ? (
           <div className="min-h-[55vh]">
             <EmptyChat onPick={onPickSuggestion} />
@@ -816,7 +838,25 @@ function ChatTranscript({
             </AnimatePresence>
           </div>
         )}
+        </div>
       </div>
+
+      <AnimatePresence>
+        {!atBottom && messages.length > 0 && (
+          <motion.button
+            type="button"
+            onClick={scrollToBottom}
+            initial={{ opacity: 0, y: 6 }}
+            animate={{ opacity: 1, y: 0 }}
+            exit={{ opacity: 0, y: 6 }}
+            transition={{ duration: 0.15 }}
+            aria-label="Scroll to latest message"
+            className="absolute bottom-4 left-1/2 -translate-x-1/2 z-10 flex h-9 w-9 items-center justify-center rounded-full border border-border bg-surface text-muted-foreground shadow-md transition-colors hover:bg-muted hover:text-foreground"
+          >
+            <ChevronDown className="h-4 w-4" />
+          </motion.button>
+        )}
+      </AnimatePresence>
     </div>
   );
 }

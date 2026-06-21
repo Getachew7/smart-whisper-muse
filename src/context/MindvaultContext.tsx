@@ -179,13 +179,36 @@ function statusProgress(s: UploadStatus): number {
 
 const PLACEHOLDER_WORKSPACE: Workspace = { id: "", name: "Loading…", emoji: "" };
 
+// Remember the last workspace + thread the user had open, so reopening the app
+// lands them back where they left off instead of on the first workspace. Wrapped
+// in try/catch since localStorage can throw (private mode / disabled storage).
+const LS_WORKSPACE = "mindvault:activeWorkspaceId";
+const LS_THREAD = "mindvault:activeThreadId";
+
+function readLS(key: string): string | null {
+  try {
+    return localStorage.getItem(key);
+  } catch {
+    return null;
+  }
+}
+
+function writeLS(key: string, value: string | null): void {
+  try {
+    if (value) localStorage.setItem(key, value);
+    else localStorage.removeItem(key);
+  } catch {
+    /* storage unavailable — restore just won't persist */
+  }
+}
+
 export function MindvaultProvider({ children }: { children: ReactNode }) {
   const [workspaces, setWorkspaces] = useState<Workspace[]>([]);
-  const [activeWorkspaceId, setActiveWorkspaceId] = useState<string | null>(null);
+  const [activeWorkspaceId, setActiveWorkspaceId] = useState<string | null>(() => readLS(LS_WORKSPACE));
   const [documents, setDocuments] = useState<Document[]>([]);
   const [uploads, setUploads] = useState<UploadItem[]>([]);
   const [threads, setThreads] = useState<Thread[]>([]);
-  const [activeThreadId, setActiveThreadId] = useState<string | null>(null);
+  const [activeThreadId, setActiveThreadId] = useState<string | null>(() => readLS(LS_THREAD));
   const [isStreaming, setIsStreaming] = useState(false);
   const streamAbortRef = useRef<AbortController | null>(null);
 
@@ -200,6 +223,10 @@ export function MindvaultProvider({ children }: { children: ReactNode }) {
   // Guard so we only auto-create a default thread once per empty workspace.
   const autoCreatingFor = useRef<Set<string>>(new Set());
 
+  // Persist the active workspace + thread so reopening the app restores them.
+  useEffect(() => { writeLS(LS_WORKSPACE, activeWorkspaceId); }, [activeWorkspaceId]);
+  useEffect(() => { writeLS(LS_THREAD, activeThreadId); }, [activeThreadId]);
+
   // -------- Initial load: workspaces -----------------------------------------
   useEffect(() => {
     let cancelled = false;
@@ -209,7 +236,8 @@ export function MindvaultProvider({ children }: { children: ReactNode }) {
         if (cancelled) return;
         setBackendError(null);
         setWorkspaces(ws.map((w) => ({ id: w.id, name: w.name, emoji: w.emoji, starred: w.starred })));
-        setActiveWorkspaceId((cur) => cur ?? ws[0]?.id ?? null);
+        // Keep the restored workspace if it still exists; otherwise fall back to first.
+        setActiveWorkspaceId((cur) => (cur && ws.some((w) => w.id === cur) ? cur : ws[0]?.id ?? null));
       } catch (e) {
         if (!cancelled) setBackendError(messageOf(e));
       }

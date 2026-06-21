@@ -6,6 +6,7 @@ import {
   FolderUp,
   BarChart3,
   Settings,
+  ScrollText,
   ChevronsUpDown,
   Check,
   Sparkles,
@@ -54,6 +55,7 @@ import { useMindvault, Thread } from "@/context/MindvaultContext";
 const navItems = [
   { title: "Chat", url: "/", icon: MessageSquare },
   { title: "Knowledge Base", url: "/knowledge", icon: Database },
+  { title: "Ledger", url: "/ledger", icon: ScrollText },
   { title: "Documents Vault", url: "/vault", icon: FolderUp },
   { title: "Analytics", url: "/analytics", icon: BarChart3 },
   { title: "Settings", url: "/settings", icon: Settings },
