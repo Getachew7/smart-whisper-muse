@@ -11,6 +11,7 @@ import {
   Layers,
   MessagesSquare,
   FileText,
+  Search,
 } from "lucide-react";
 import {
   CommandDialog,
@@ -47,7 +48,8 @@ export function CommandPalette() {
   const [open, setOpen] = useState(false);
   const [openDoc, setOpenDoc] = useState<OpenDoc | null>(null);
 
-  // ⌘K / Ctrl+K toggles the palette anywhere in the app
+  // ⌘K / Ctrl+K toggles the palette anywhere in the app; a custom event opens it
+  // (dispatched by the header trigger below).
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k") {
@@ -55,8 +57,13 @@ export function CommandPalette() {
         setOpen((o) => !o);
       }
     };
+    const onOpen = () => setOpen(true);
     document.addEventListener("keydown", onKey);
-    return () => document.removeEventListener("keydown", onKey);
+    window.addEventListener("mv:open-command-palette", onOpen);
+    return () => {
+      document.removeEventListener("keydown", onKey);
+      window.removeEventListener("mv:open-command-palette", onOpen);
+    };
   }, []);
 
   const run = (fn: () => void) => {
@@ -159,5 +166,29 @@ export function CommandPalette() {
 
       <DocReader doc={openDoc} onClose={() => setOpenDoc(null)} />
     </>
+  );
+}
+
+// A small header affordance so the palette is discoverable without knowing the
+// shortcut. Shows the right key label per platform and opens the palette on click.
+export function CommandTrigger() {
+  const [isMac, setIsMac] = useState(false);
+  useEffect(() => {
+    setIsMac(/Mac|iPhone|iPad|iPod/.test(navigator.platform));
+  }, []);
+  return (
+    <button
+      type="button"
+      onClick={() => window.dispatchEvent(new Event("mv:open-command-palette"))}
+      title="Search and jump"
+      aria-label="Open command palette"
+      className="hidden items-center gap-2 rounded-lg border border-border bg-surface px-2.5 py-1.5 text-xs text-muted-foreground transition-colors hover:border-primary/30 hover:text-foreground sm:flex"
+    >
+      <Search className="h-3.5 w-3.5" />
+      <span>Search</span>
+      <kbd className="ml-0.5 rounded border border-border bg-background px-1 py-0.5 text-[10px] font-medium leading-none">
+        {isMac ? "⌘K" : "Ctrl K"}
+      </kbd>
+    </button>
   );
 }

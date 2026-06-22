@@ -186,6 +186,7 @@ const LS_WORKSPACE = "mindvault:activeWorkspaceId";
 const LS_THREAD = "mindvault:activeThreadId";
 
 function readLS(key: string): string | null {
+  if (typeof window === "undefined") return null; // SSR: localStorage doesn't exist
   try {
     return localStorage.getItem(key);
   } catch {
@@ -194,6 +195,7 @@ function readLS(key: string): string | null {
 }
 
 function writeLS(key: string, value: string | null): void {
+  if (typeof window === "undefined") return; // SSR: nothing to persist to
   try {
     if (value) localStorage.setItem(key, value);
     else localStorage.removeItem(key);
@@ -204,11 +206,11 @@ function writeLS(key: string, value: string | null): void {
 
 export function MindvaultProvider({ children }: { children: ReactNode }) {
   const [workspaces, setWorkspaces] = useState<Workspace[]>([]);
-  const [activeWorkspaceId, setActiveWorkspaceId] = useState<string | null>(() => readLS(LS_WORKSPACE));
+  const [activeWorkspaceId, setActiveWorkspaceId] = useState<string | null>(null);
   const [documents, setDocuments] = useState<Document[]>([]);
   const [uploads, setUploads] = useState<UploadItem[]>([]);
   const [threads, setThreads] = useState<Thread[]>([]);
-  const [activeThreadId, setActiveThreadId] = useState<string | null>(() => readLS(LS_THREAD));
+  const [activeThreadId, setActiveThreadId] = useState<string | null>(null);
   const [isStreaming, setIsStreaming] = useState(false);
   const streamAbortRef = useRef<AbortController | null>(null);
 
@@ -223,9 +225,36 @@ export function MindvaultProvider({ children }: { children: ReactNode }) {
   // Guard so we only auto-create a default thread once per empty workspace.
   const autoCreatingFor = useRef<Set<string>>(new Set());
 
-  // Persist the active workspace + thread so reopening the app restores them.
-  useEffect(() => { writeLS(LS_WORKSPACE, activeWorkspaceId); }, [activeWorkspaceId]);
-  useEffect(() => { writeLS(LS_THREAD, activeThreadId); }, [activeThreadId]);
+  // Restore the last active workspace + thread on the client. localStorage is
+  // unavailable during SSR, so this runs in an effect (not a useState initializer):
+  // the server/client initial render stays identical (no hydration mismatch) and
+  // storage is never touched on the server. The workspace-load effect below
+  // validates the restored id and falls back to the first workspace if it's stale.
+  useEffect(() => {
+    const w = readLS(LS_WORKSPACE);
+    const t = readLS(LS_THREAD);
+    if (w) setActiveWorkspaceId(w);
+    if (t) setActiveThreadId(t);
+  }, []);
+
+  // Persist on change — but skip the initial mount run so we don't overwrite the
+  // stored value with the null we start from before the restore above lands.
+  const persistedWorkspace = useRef(false);
+  useEffect(() => {
+    if (!persistedWorkspace.current) {
+      persistedWorkspace.current = true;
+      return;
+    }
+    writeLS(LS_WORKSPACE, activeWorkspaceId);
+  }, [activeWorkspaceId]);
+  const persistedThread = useRef(false);
+  useEffect(() => {
+    if (!persistedThread.current) {
+      persistedThread.current = true;
+      return;
+    }
+    writeLS(LS_THREAD, activeThreadId);
+  }, [activeThreadId]);
 
   // -------- Initial load: workspaces -----------------------------------------
   useEffect(() => {

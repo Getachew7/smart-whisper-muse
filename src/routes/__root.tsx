@@ -12,7 +12,7 @@ import {
 import appCss from "../styles.css?url";
 import { SidebarProvider, SidebarTrigger } from "@/components/ui/sidebar";
 import { AppSidebar } from "@/components/AppSidebar";
-import { CommandPalette } from "@/components/CommandPalette";
+import { CommandPalette, CommandTrigger } from "@/components/CommandPalette";
 import { UploadVault } from "@/components/UploadVault";
 import { MindvaultProvider, useMindvault } from "@/context/MindvaultContext";
 import * as api from "@/lib/api/mindvault";
@@ -197,6 +197,7 @@ function RootComponent() {
                     <WorkspaceBadge />
                   </div>
                   <div className="flex items-center gap-2">
+                    <CommandTrigger />
                     <ThemeToggle />
                     <LlmStatus />
                   </div>
