@@ -547,6 +547,11 @@ interface WireDocText {
   chunks: { chunk_index: number; text: string }[];
 }
 
+// URL for a document's retained original file — inline for viewing, or with
+// download=true as an attachment. 404s for documents ingested before retention.
+export const rawDocumentUrl = (documentId: string, download = false): string =>
+  `${API_URL}/api/documents/${encodeURIComponent(documentId)}/raw${download ? "?download=1" : ""}`;
+
 export const getDocumentText = async (documentId: string): Promise<DocText> => {
   const d = await http<WireDocText>(`/api/documents/${encodeURIComponent(documentId)}/text`);
   return {
@@ -802,6 +807,7 @@ export interface InlineAttachment {
   fullText?: string;
   truncated?: boolean;
   kind?: string;
+  originalRef?: string;
 }
 
 export async function extractInline(file: File): Promise<InlineAttachment> {
@@ -820,18 +826,19 @@ export async function extractInline(file: File): Promise<InlineAttachment> {
     throw new Error(detail);
   }
   const d = await res.json();
-  return { filename: d.filename, text: d.text, fullText: d.full_text, truncated: d.truncated, kind: d.kind };
+  return { filename: d.filename, text: d.text, fullText: d.full_text, truncated: d.truncated, kind: d.kind, originalRef: d.original_ref };
 }
 
 /** Persist an already-extracted attachment to the workspace (no re-extraction). */
 export async function saveDocumentFromText(
-  workspaceId: string, filename: string, text: string, kind: string,
+  workspaceId: string, filename: string, text: string, kind: string, originalRef?: string,
 ): Promise<{ id: string; status: string }> {
   const form = new FormData();
   form.append("workspace_id", workspaceId);
   form.append("filename", filename);
   form.append("text", text);
   form.append("kind", kind);
+  if (originalRef) form.append("original_ref", originalRef);
   const res = await fetch(`${API_URL}/api/documents/from-text`, { method: "POST", body: form });
   if (!res.ok) throw new Error(`Save failed: ${res.status}`);
   return res.json();

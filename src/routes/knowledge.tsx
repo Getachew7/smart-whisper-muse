@@ -3,6 +3,7 @@ import { motion } from "framer-motion";
 import { FileText, FileAudio, FileVideo, Search, Plus } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
 import { useMindvault, Document, FileKind } from "@/context/MindvaultContext";
+import { DocReader, OpenDoc } from "@/components/DocReader";
 import { Input } from "@/components/ui/input";
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
 
@@ -45,7 +46,7 @@ const CATEGORY_COLORS: Record<string, string> = {
   General: "bg-muted text-muted-foreground border-border",
 };
 
-function DocCard({ doc, index, tinted }: { doc: Document; index: number; tinted: boolean }) {
+function DocCard({ doc, index, tinted, onOpen }: { doc: Document; index: number; tinted: boolean; onOpen?: () => void }) {
   const Icon = iconFor(doc.kind);
   const catClass = tinted
     ? CATEGORY_COLORS[doc.category] ?? CATEGORY_COLORS.General
@@ -57,7 +58,8 @@ function DocCard({ doc, index, tinted }: { doc: Document; index: number; tinted:
       animate={{ opacity: 1, y: 0 }}
       transition={{ delay: Math.min(index * 0.03, 0.4) }}
       whileHover={{ y: -3 }}
-      className="group rounded-2xl border border-border bg-card p-4 hover:border-primary/40 transition-all"
+      onClick={onOpen}
+      className="group cursor-pointer rounded-2xl border border-border bg-card p-4 hover:border-primary/40 transition-all"
     >
       <div className="flex items-start justify-between gap-3">
         <div className="h-9 w-9 rounded-lg bg-surface border border-border flex items-center justify-center">
@@ -79,6 +81,7 @@ function DocCard({ doc, index, tinted }: { doc: Document; index: number; tinted:
 
 function KnowledgePage() {
   const { documents } = useMindvault();
+  const [openDoc, setOpenDoc] = useState<OpenDoc | null>(null);
   const [query, setQuery] = useState("");
   const [filter, setFilter] = useState<"all" | FileKind>("all");
 
@@ -161,10 +164,12 @@ function KnowledgePage() {
           </div>
         ) : (
           <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-3 gap-4">
-            {filtered.map((d, i) => <DocCard key={d.id} doc={d} index={i} tinted={tinted} />)}
+            {filtered.map((d, i) => <DocCard key={d.id} doc={d} index={i} tinted={tinted} onOpen={() => setOpenDoc({ documentId: d.id, filename: d.name })} />)}
           </div>
         )}
       </div>
+
+      <DocReader doc={openDoc} onClose={() => setOpenDoc(null)} />
     </div>
   );
 }

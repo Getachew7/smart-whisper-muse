@@ -4,6 +4,7 @@ import { useDropzone } from "react-dropzone";
 import { motion, AnimatePresence } from "framer-motion";
 import { FileText, FileAudio, FileVideo, Trash2, Loader2, UploadCloud, CheckCircle2, AlertTriangle, RotateCcw, ChevronRight, Folder, FolderInput, FolderPlus, CheckSquare, Square } from "lucide-react";
 import { useMindvault, Document, FileKind } from "@/context/MindvaultContext";
+import { DocReader, OpenDoc } from "@/components/DocReader";
 import { cn } from "@/lib/utils";
 import {
   AlertDialog,
@@ -90,7 +91,7 @@ function StatusBadge({ status, chunkCount }: { status: string; chunkCount: numbe
   );
 }
 
-function DocRow({ doc, folders, onMove, onNewFolder, onDelete, onReplace, selectable, selected, onToggleSelect }: {
+function DocRow({ doc, folders, onMove, onNewFolder, onDelete, onReplace, selectable, selected, onToggleSelect, onOpen }: {
   doc: Document;
   folders: string[];
   onMove: (id: string, folder: string | null) => void;
@@ -100,6 +101,7 @@ function DocRow({ doc, folders, onMove, onNewFolder, onDelete, onReplace, select
   selectable?: boolean;
   selected?: boolean;
   onToggleSelect?: () => void;
+  onOpen?: () => void;
 }) {
   const Icon = iconFor(doc.kind);
   const recoverable = isFailedOrEmpty(doc.status, doc.chunkCount);
@@ -124,7 +126,10 @@ function DocRow({ doc, folders, onMove, onNewFolder, onDelete, onReplace, select
       <div className="h-9 w-9 shrink-0 rounded-lg bg-surface border border-border flex items-center justify-center">
         <Icon className="h-4 w-4 text-primary" />
       </div>
-      <div className="min-w-0 flex-1">
+      <div
+        className={cn("min-w-0 flex-1", !selectable && "cursor-pointer")}
+        onClick={selectable ? undefined : onOpen}
+      >
         <div className="flex items-center gap-2">
           <span className="truncate text-sm font-medium">{doc.name}</span>
           <span className="shrink-0 text-[10px] uppercase tracking-wider rounded-full border border-border bg-surface px-2 py-0.5 text-muted-foreground">
@@ -217,6 +222,7 @@ function VaultPage() {
     },
   });
   const [pendingDelete, setPendingDelete] = useState<Document | null>(null);
+  const [openDoc, setOpenDoc] = useState<OpenDoc | null>(null);
   const [collapsed, setCollapsed] = useState<Set<string>>(() => new Set());
   const [selectMode, setSelectMode] = useState(false);
   const [selected, setSelected] = useState<Set<string>>(() => new Set());
@@ -462,6 +468,7 @@ function VaultPage() {
                     selectable={selectMode}
                     selected={selected.has(d.id)}
                     onToggleSelect={() => toggleSelect(d.id)}
+                    onOpen={() => setOpenDoc({ documentId: d.id, filename: d.name })}
                   />
                 ))}
               </AnimatePresence>
@@ -498,6 +505,7 @@ function VaultPage() {
                               selectable={selectMode}
                               selected={selected.has(d.id)}
                               onToggleSelect={() => toggleSelect(d.id)}
+                              onOpen={() => setOpenDoc({ documentId: d.id, filename: d.name })}
                             />
                           ))}
                         </AnimatePresence>
@@ -585,6 +593,8 @@ function VaultPage() {
           </AlertDialogFooter>
         </AlertDialogContent>
       </AlertDialog>
+
+      <DocReader doc={openDoc} onClose={() => setOpenDoc(null)} />
     </div>
   );
 }

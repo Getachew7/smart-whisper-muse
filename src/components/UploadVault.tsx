@@ -4,7 +4,9 @@ import {
   FileText, FileAudio, FileVideo, FileImage, UploadCloud, CheckCircle2, Loader2,
   PanelRightClose, FolderClosed, ChevronRight,
 } from "lucide-react";
+import { useState } from "react";
 import { useMindvault, FileKind, UploadStatus, Document } from "@/context/MindvaultContext";
+import { DocReader, OpenDoc } from "@/components/DocReader";
 import { cn } from "@/lib/utils";
 
 function iconFor(kind: FileKind) {
@@ -63,10 +65,13 @@ function CollapsedRail({ onToggle, fileCount, activeUploads }: {
 /* ---------------------------------------------------------------------------
    A single file row in the "Files in this chat" list.
 --------------------------------------------------------------------------- */
-function FileRow({ doc }: { doc: Document }) {
+function FileRow({ doc, onOpen }: { doc: Document; onOpen?: () => void }) {
   const Icon = iconFor(doc.kind);
   return (
-    <div className="group flex items-center gap-2.5 rounded-lg px-2 py-2 hover:bg-surface-hover transition-colors">
+    <div
+      onClick={onOpen}
+      className="group flex cursor-pointer items-center gap-2.5 rounded-lg px-2 py-2 hover:bg-surface-hover transition-colors"
+    >
       <div className="h-8 w-8 rounded-md bg-surface border border-border flex items-center justify-center shrink-0">
         <Icon className="h-3.5 w-3.5 text-muted-foreground" />
       </div>
@@ -89,6 +94,7 @@ export function UploadVault({
   onToggle?: () => void;
 }) {
   const { uploads, enqueueFiles, documents } = useMindvault();
+  const [openDoc, setOpenDoc] = useState<OpenDoc | null>(null);
 
   const { getRootProps, getInputProps, isDragActive } = useDropzone({
     onDrop: (files) => enqueueFiles(files),
@@ -145,7 +151,7 @@ export function UploadVault({
           </div>
         ) : (
           <div className="space-y-0.5">
-            {documents.map((d) => <FileRow key={d.id} doc={d} />)}
+            {documents.map((d) => <FileRow key={d.id} doc={d} onOpen={() => setOpenDoc({ documentId: d.id, filename: d.name })} />)}
           </div>
         )}
 
@@ -222,6 +228,8 @@ export function UploadVault({
         </div>
         <div className="mt-1 text-[10px] text-muted-foreground/70">PDF · DOCX · PPTX · XLSX · IMG · TXT · MD · MP3 · MP4</div>
       </div>
+
+      <DocReader doc={openDoc} onClose={() => setOpenDoc(null)} />
     </div>
   );
 }

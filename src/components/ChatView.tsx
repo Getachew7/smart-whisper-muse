@@ -44,7 +44,19 @@ function sourceIcon(kind: FileKind) {
 function formatTime(ms?: number): string {
   if (!ms) return "";
   try {
-    return new Date(ms).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
+    const d = new Date(ms);
+    const now = new Date();
+    const time = d.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
+    if (d.toDateString() === now.toDateString()) return time;
+    const yesterday = new Date(now);
+    yesterday.setDate(now.getDate() - 1);
+    if (d.toDateString() === yesterday.toDateString()) return `Yesterday, ${time}`;
+    const date = d.toLocaleDateString([], {
+      month: "short",
+      day: "numeric",
+      ...(d.getFullYear() === now.getFullYear() ? {} : { year: "numeric" }),
+    });
+    return `${date}, ${time}`;
   } catch {
     return "";
   }
@@ -1088,7 +1100,7 @@ export function ChatView() {
     if (toSave.length && wsId) {
       Promise.all(toSave.map((s) => {
         const ex = s.extracted as api.InlineAttachment;
-        return api.saveDocumentFromText(wsId, ex.filename, ex.fullText ?? ex.text, ex.kind ?? "text");
+        return api.saveDocumentFromText(wsId, ex.filename, ex.fullText ?? ex.text, ex.kind ?? "text", ex.originalRef);
       }))
         .then(() => refreshDocuments())   // vault list updates without a hard refresh
         .catch(() => {});
