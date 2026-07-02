@@ -19,10 +19,23 @@ export interface OpenDoc {
 const norm = (s: string) => s.replace(/\s+/g, " ").trim();
 const escapeRegExp = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 
+// Drag-to-resize bounds for the reader panel (desktop). Width persists in
+// localStorage; clamped so it can't get uselessly thin or cover the whole screen.
+const READER_MIN_W = 380;
+const READER_DEFAULT_W = 560;
+const READER_MAX_W_FRAC = 0.85; // at most 85% of the viewport width
+const READER_WIDTH_KEY = "mv-reader-width";
+
+// Per-sheet row cap when rendering an .xlsx in the reader (it's a viewer, not an
+// analysis tool — query_table handles big aggregations). Download gets everything.
+const XLSX_MAX_ROWS = 1000;
+const MV_TABLE_CSS =
+  ".mv-csv{border-collapse:collapse;width:100%}.mv-csv th,.mv-csv td{border:1px solid var(--border);padding:5px 9px;text-align:left;vertical-align:top;white-space:nowrap}.mv-csv th{background:var(--surface);font-weight:600;position:sticky;top:0}.mv-csv tr:nth-child(even) td{background:color-mix(in srgb,var(--surface) 50%,transparent)}";
+
 // How a file's retained original should be rendered, derived from its extension.
-// "textlike" (txt/md/csv/xlsx/pptx/unknown) keeps the indexed-text view and just
-// offers a download; the others render the real file when an original exists.
-type OrigKind = "image" | "pdf" | "docx" | "audio" | "video" | "markdown" | "csv" | "textlike";
+// "textlike" (txt/pptx/unknown) keeps the indexed-text view and just offers a
+// download; the others render the real file when an original exists.
+type OrigKind = "image" | "pdf" | "docx" | "audio" | "video" | "markdown" | "csv" | "xlsx" | "textlike";
 function origKindFromName(filename: string): OrigKind {
   const ext = (filename.toLowerCase().split(".").pop() || "").trim();
   if (["png", "jpg", "jpeg", "gif", "webp", "bmp", "svg"].includes(ext)) return "image";
@@ -30,6 +43,7 @@ function origKindFromName(filename: string): OrigKind {
   if (ext === "docx") return "docx";
   if (["md", "markdown"].includes(ext)) return "markdown";
   if (ext === "csv") return "csv";
+  if (["xlsx", "xlsm", "xls"].includes(ext)) return "xlsx";
   if (["mp3", "wav", "m4a", "ogg", "aac", "flac"].includes(ext)) return "audio";
   if (["mp4", "webm", "mov", "mkv"].includes(ext)) return "video";
   return "textlike";
@@ -82,8 +96,11 @@ const DOCX_CSS = `
 .docx-render h1 { font-size: 1.45em; font-weight: 600; line-height: 1.3; margin: 1em 0 0.5em; }
 .docx-render h2 { font-size: 1.2em; font-weight: 600; line-height: 1.3; margin: 1em 0 0.4em; }
 .docx-render h3 { font-size: 1.05em; font-weight: 600; margin: 0.8em 0 0.3em; }
-.docx-render ul, .docx-render ol { margin: 0 0 0.7em 1.3em; }
-.docx-render li { margin: 0.2em 0; }
+.docx-render ul { list-style: disc outside; margin: 0 0 0.7em; padding-left: 2em; }
+.docx-render ol { list-style: decimal outside; margin: 0 0 0.7em; padding-left: 2em; }
+.docx-render ul ul { list-style: circle outside; }
+.docx-render ol ol { list-style: lower-alpha outside; }
+.docx-render li { margin: 0.2em 0; padding-left: 0.2em; }
 .docx-render table { border-collapse: collapse; width: 100%; margin: 0.8em 0; font-size: 0.95em; }
 .docx-render td, .docx-render th { border: 1px solid var(--border); padding: 6px 10px; text-align: left; vertical-align: top; }
 .docx-render th { background: var(--surface); font-weight: 600; }
@@ -158,9 +175,13 @@ export function DocReader({ doc, onClose }: { doc: OpenDoc | null; onClose: () =
     pdfUrl?: string;
     docxHtml?: string; // rendered HTML — from mammoth (.docx) or marked (.md)
     csvRows?: string[][];
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    xlsxSheets?: { name: string; rows: any[][] }[];
     reason?: "no-original" | "render-failed";
+    detail?: string; // error detail shown in the fallback note when render fails
   }>({ status: "loading" });
   const [hasOriginal, setHasOriginal] = useState(false);
+  const [activeSheet, setActiveSheet] = useState(0); // selected xlsx sheet
   const pdfUrlRef = useRef<string | null>(null);
   const docxRef = useRef<HTMLDivElement | null>(null);
   const origKind = useMemo<OrigKind>(
@@ -180,7 +201,8 @@ export function DocReader({ doc, onClose }: { doc: OpenDoc | null; onClose: () =
     origKind === "pdf" ||
     origKind === "docx" ||
     origKind === "markdown" ||
-    origKind === "csv";
+    origKind === "csv" ||
+    origKind === "xlsx";
 
   // Show the rendered original vs. the indexed-text (chunk) view. Media keeps the
   // chunk text below as a transcript; image/pdf/docx replace it entirely. Declared
@@ -192,6 +214,55 @@ export function DocReader({ doc, onClose }: { doc: OpenDoc | null; onClose: () =
   const rawUrl = doc ? api.rawDocumentUrl(doc.documentId) : "";
 
   const open = !!doc;
+
+  // --- Drag-to-resize panel width (desktop) ---
+  // Persisted across sessions in localStorage; clamped to a sensible range so the
+  // panel can't get uselessly thin or swallow the whole screen.
+  const [panelWidth, setPanelWidth] = useState<number>(() => {
+    if (typeof window === "undefined") return READER_DEFAULT_W;
+    const saved = Number(window.localStorage.getItem(READER_WIDTH_KEY));
+    return Number.isFinite(saved) && saved >= READER_MIN_W ? saved : READER_DEFAULT_W;
+  });
+  const [isResizing, setIsResizing] = useState(false);
+
+  const startResize = (e: React.PointerEvent) => {
+    e.preventDefault();
+    setIsResizing(true);
+  };
+  const resetWidth = () => setPanelWidth(READER_DEFAULT_W);
+
+  // While dragging: track the pointer (panel is right-anchored, so width is the
+  // distance from the pointer to the right edge), lock selection/cursor, and
+  // persist the final width when the drag ends.
+  useEffect(() => {
+    if (!isResizing) return;
+    const onMove = (e: PointerEvent) => {
+      const maxW = Math.round(window.innerWidth * READER_MAX_W_FRAC);
+      const next = Math.min(maxW, Math.max(READER_MIN_W, window.innerWidth - e.clientX));
+      setPanelWidth(next);
+    };
+    const onUp = () => setIsResizing(false);
+    document.body.style.cursor = "col-resize";
+    document.body.style.userSelect = "none";
+    window.addEventListener("pointermove", onMove);
+    window.addEventListener("pointerup", onUp);
+    return () => {
+      document.body.style.cursor = "";
+      document.body.style.userSelect = "";
+      window.removeEventListener("pointermove", onMove);
+      window.removeEventListener("pointerup", onUp);
+    };
+  }, [isResizing]);
+
+  // Persist the chosen width after a drag completes (not on every move).
+  useEffect(() => {
+    if (isResizing) return;
+    try {
+      window.localStorage.setItem(READER_WIDTH_KEY, String(panelWidth));
+    } catch {
+      /* ignore */
+    }
+  }, [isResizing]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // Fetch the document text (cached per id) whenever the opened doc changes.
   useEffect(() => {
@@ -353,6 +424,52 @@ export function DocReader({ doc, onClose }: { doc: OpenDoc | null; onClose: () =
       };
     }
 
+    if (willRenderOriginal && origKind === "xlsx") {
+      setOrig({ status: "loading" });
+      fetch(url)
+        .then(async (r) => {
+          if (!r.ok) {
+            if (!cancelled) setOrig({ status: "none", reason: "no-original" });
+            return;
+          }
+          const buf = await r.arrayBuffer();
+          // eslint-disable-next-line @typescript-eslint/no-explicit-any
+          const mod: any = await import("xlsx");
+          // SheetJS is CJS; under Vite the API may sit on the namespace or on .default.
+          const XLSX = mod && typeof mod.read === "function" ? mod : mod?.default ?? mod;
+          if (!XLSX || typeof XLSX.read !== "function") {
+            throw new Error("xlsx library did not load (try: npm install xlsx)");
+          }
+          const wb = XLSX.read(buf, { type: "array" });
+          const sheets = (wb.SheetNames as string[]).map((name) => ({
+            name,
+            rows: XLSX.utils.sheet_to_json(wb.Sheets[name], {
+              header: 1,
+              defval: "",
+              blankrows: false,
+            }) as unknown[][],
+          }));
+          if (cancelled) return;
+          if (!sheets.length) {
+            setOrig({ status: "none", reason: "render-failed", detail: "no sheets found" });
+            return;
+          }
+          setOrig({ status: "ready", xlsxSheets: sheets });
+          setHasOriginal(true);
+        })
+        .catch((e) => {
+          if (!cancelled)
+            setOrig({
+              status: "none",
+              reason: "render-failed",
+              detail: e instanceof Error ? e.message : String(e),
+            });
+        });
+      return () => {
+        cancelled = true;
+      };
+    }
+
     // textlike, or a citation open of pdf/docx → indexed-text view; check whether
     // an original exists to decide the download button (plain GET, body cancelled).
     setOrig({ status: "none" });
@@ -418,6 +535,7 @@ export function DocReader({ doc, onClose }: { doc: OpenDoc | null; onClose: () =
   // Reset the active cited passage when the opened document changes.
   useEffect(() => {
     setActiveTarget(0);
+    setActiveSheet(0);
   }, [doc?.documentId]);
 
   // Esc closes; lock body scroll while the panel is open.
@@ -542,6 +660,7 @@ export function DocReader({ doc, onClose }: { doc: OpenDoc | null; onClose: () =
     setActiveMatch((i) => (totalFinds === 0 ? 0 : (i + delta + totalFinds) % totalFinds));
 
   return (
+    <>
     <AnimatePresence>
       {open && (
         <motion.div
@@ -557,7 +676,8 @@ export function DocReader({ doc, onClose }: { doc: OpenDoc | null; onClose: () =
       {open && (
         <motion.aside
           key="docreader-panel"
-          className="fixed inset-y-0 right-0 z-50 flex w-full flex-col border-l border-border bg-surface shadow-elegant sm:max-w-[560px]"
+          className="fixed inset-y-0 right-0 z-50 flex w-full flex-col border-l border-border bg-surface shadow-elegant"
+          style={{ width: panelWidth, maxWidth: "100vw" }}
           initial={{ x: "100%" }}
           animate={{ x: 0 }}
           exit={{ x: "100%" }}
@@ -566,6 +686,25 @@ export function DocReader({ doc, onClose }: { doc: OpenDoc | null; onClose: () =
           aria-modal="true"
           aria-label={`Document: ${doc?.filename ?? ""}`}
         >
+          {/* Drag-to-resize handle (desktop only). Straddles the left edge; drag to
+              resize, double-click to reset to the default width. */}
+          <div
+            onPointerDown={startResize}
+            onDoubleClick={resetWidth}
+            className="group absolute inset-y-0 left-0 z-20 hidden w-2 -translate-x-1/2 cursor-col-resize touch-none sm:block"
+            role="separator"
+            aria-orientation="vertical"
+            aria-label="Resize document panel"
+            title="Drag to resize · double-click to reset"
+          >
+            <div
+              className={cn(
+                "absolute inset-y-0 left-1/2 w-px -translate-x-1/2 transition-colors",
+                isResizing ? "bg-primary" : "bg-transparent group-hover:bg-primary/60",
+              )}
+            />
+          </div>
+
           {/* Header */}
           <div className="border-b border-border">
             <div className="flex items-start gap-3 px-5 pt-4 pb-2">
@@ -759,6 +898,66 @@ export function DocReader({ doc, onClose }: { doc: OpenDoc | null; onClose: () =
               </div>
             )}
 
+            {showOriginal && origKind === "xlsx" && orig.xlsxSheets && orig.xlsxSheets.length > 0 && (() => {
+              const sheets = orig.xlsxSheets!;
+              const idx = Math.min(activeSheet, sheets.length - 1);
+              const rows = sheets[idx]?.rows ?? [];
+              const header = (rows[0] ?? []) as unknown[];
+              const body = rows.slice(1, 1 + XLSX_MAX_ROWS);
+              const extra = rows.length - 1 - body.length;
+              return (
+                <div>
+                  <style>{MV_TABLE_CSS}</style>
+                  {sheets.length > 1 && (
+                    <div className="mb-2 flex flex-wrap gap-1">
+                      {sheets.map((s, i) => (
+                        <button
+                          key={`${s.name}-${i}`}
+                          type="button"
+                          onClick={() => setActiveSheet(i)}
+                          className={cn(
+                            "rounded-md border px-2.5 py-1 text-[12px] transition-colors",
+                            i === idx
+                              ? "border-primary bg-primary/10 text-foreground"
+                              : "border-border text-muted-foreground hover:bg-muted hover:text-foreground",
+                          )}
+                        >
+                          {s.name || `Sheet ${i + 1}`}
+                        </button>
+                      ))}
+                    </div>
+                  )}
+                  <div className="overflow-x-auto text-[13px]">
+                    <table className="mv-csv">
+                      <thead>
+                        <tr>
+                          {header.map((h, i) => (
+                            <th key={i}>{h == null ? "" : String(h)}</th>
+                          ))}
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {body.map((r, ri) => (
+                          <tr key={ri}>
+                            {((r ?? []) as unknown[]).map((c, ci) => (
+                              <td key={ci}>{c == null ? "" : String(c)}</td>
+                            ))}
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                  {extra > 0 && (
+                    <p className="mt-2 text-[11px] text-muted-foreground">
+                      Showing the first {XLSX_MAX_ROWS.toLocaleString()} of{" "}
+                      {(rows.length - 1).toLocaleString()} rows on this sheet. Download the file for
+                      everything.
+                    </p>
+                  )}
+                </div>
+              );
+            })()}
+
             {showOriginal && origKind === "audio" && (
               <audio
                 controls
@@ -793,7 +992,7 @@ export function DocReader({ doc, onClose }: { doc: OpenDoc | null; onClose: () =
                   <div className="mb-3 rounded-md border-l-2 border-caution px-3 py-2 text-[11px] leading-relaxed text-caution-foreground">
                     {orig.reason === "no-original"
                       ? "Showing extracted text — this file's original wasn't kept (it predates original retention, or was added a way that didn't keep it). Re-upload it to the Vault to see the formatted version."
-                      : "Showing extracted text — the original file couldn't be loaded or rendered."}
+                      : `Showing extracted text — the original file couldn't be loaded or rendered.${orig.detail ? ` (${orig.detail})` : ""}`}
                   </div>
                 )}
                 {loading && (
@@ -881,5 +1080,9 @@ export function DocReader({ doc, onClose }: { doc: OpenDoc | null; onClose: () =
         </motion.aside>
       )}
     </AnimatePresence>
+    {/* Transparent overlay during resize: keeps pointer events flowing to the
+        window even over the PDF <iframe>, which would otherwise swallow them. */}
+    {isResizing && <div className="fixed inset-0 z-[60] cursor-col-resize" />}
+    </>
   );
 }

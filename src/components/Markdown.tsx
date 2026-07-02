@@ -212,18 +212,18 @@ function parseBlocks(src: string): Block[] {
 }
 
 const HEADING_CLASS: Record<number, string> = {
-  1: "text-[1.35rem] font-serif font-medium mt-6 mb-2.5 tracking-tight text-foreground first:mt-0",
-  2: "text-[1.15rem] font-serif font-medium mt-5 mb-2 tracking-tight text-foreground first:mt-0",
-  3: "text-[1rem] font-semibold mt-4 mb-1.5 text-foreground first:mt-0",
-  4: "text-[0.95rem] font-semibold mt-3.5 mb-1 text-foreground first:mt-0",
-  5: "text-[0.9rem] font-semibold mt-3 mb-1 text-foreground first:mt-0",
-  6: "text-[0.85rem] font-semibold mt-3 mb-1 uppercase tracking-wide text-muted-foreground first:mt-0",
+  1: "text-[1.45rem] font-serif font-medium leading-snug mt-7 mb-3 tracking-tight text-foreground first:mt-0",
+  2: "text-[1.2rem] font-serif font-medium leading-snug mt-7 mb-2.5 tracking-tight text-foreground first:mt-0",
+  3: "text-[1.05rem] font-semibold leading-snug mt-6 mb-2 text-foreground first:mt-0",
+  4: "text-[0.95rem] font-semibold mt-5 mb-1.5 text-foreground first:mt-0",
+  5: "text-[0.9rem] font-semibold mt-5 mb-1.5 text-foreground first:mt-0",
+  6: "text-[0.8rem] font-semibold mt-5 mb-1.5 uppercase tracking-[0.09em] text-muted-foreground first:mt-0",
 };
 
 export function Markdown({ content }: { content: string }) {
   const blocks = parseBlocks(content);
   return (
-    <div className="text-[15px] leading-[1.7] text-foreground/90 space-y-3.5">
+    <div className="text-[15px] leading-[1.75] text-foreground">
       {blocks.map((b, idx) => {
         const key = `b${idx}`;
         switch (b.type) {
@@ -233,24 +233,24 @@ export function Markdown({ content }: { content: string }) {
           }
           case "ul":
             return (
-              <ul key={key} className="list-disc pl-6 space-y-1.5 marker:text-muted-foreground/50">
-                {b.items.map((it, j) => <li key={`${key}-${j}`} className="pl-1 leading-[1.65]">{renderInline(it, `${key}-${j}`)}</li>)}
+              <ul key={key} className="list-disc pl-6 mb-4 last:mb-0 space-y-2 marker:text-muted-foreground">
+                {b.items.map((it, j) => <li key={`${key}-${j}`} className="pl-1.5 leading-[1.7]">{renderInline(it, `${key}-${j}`)}</li>)}
               </ul>
             );
           case "ol":
             return (
-              <ol key={key} className="list-decimal pl-6 space-y-1.5 marker:text-muted-foreground/50">
-                {b.items.map((it, j) => <li key={`${key}-${j}`} className="pl-1 leading-[1.65]">{renderInline(it, `${key}-${j}`)}</li>)}
+              <ol key={key} className="list-decimal pl-6 mb-4 last:mb-0 space-y-2 marker:text-muted-foreground marker:font-medium">
+                {b.items.map((it, j) => <li key={`${key}-${j}`} className="pl-1.5 leading-[1.7]">{renderInline(it, `${key}-${j}`)}</li>)}
               </ol>
             );
           case "table":
             return (
-              <div key={key} className="my-3 overflow-x-auto rounded-lg border border-border">
+              <div key={key} className="mb-4 last:mb-0 overflow-x-auto rounded-lg border border-border">
                 <table className="w-full border-collapse text-[14px]">
                   <thead>
                     <tr className="border-b border-border bg-muted/40">
                       {b.headers.map((h, j) => (
-                        <th key={`${key}-h${j}`} className="px-3 py-2 text-left font-semibold text-foreground whitespace-nowrap">
+                        <th key={`${key}-h${j}`} className="px-3.5 py-2.5 text-left font-semibold text-foreground whitespace-nowrap">
                           {renderInline(h, `${key}-h${j}`)}
                         </th>
                       ))}
@@ -260,7 +260,7 @@ export function Markdown({ content }: { content: string }) {
                     {b.rows.map((row, ri) => (
                       <tr key={`${key}-r${ri}`} className="border-b border-border/50 last:border-0 even:bg-muted/15">
                         {row.map((cell, ci) => (
-                          <td key={`${key}-r${ri}c${ci}`} className="px-3 py-2 align-top text-foreground/90">
+                          <td key={`${key}-r${ri}c${ci}`} className="px-3.5 py-2.5 align-top text-foreground/90">
                             {renderInline(cell, `${key}-r${ri}c${ci}`)}
                           </td>
                         ))}
@@ -272,21 +272,21 @@ export function Markdown({ content }: { content: string }) {
             );
           case "code":
             return (
-              <pre key={key} className="rounded-xl bg-muted border border-border/70 p-4 overflow-x-auto text-[13px] font-mono leading-[1.6] text-foreground/90">
+              <pre key={key} className="mb-4 last:mb-0 rounded-xl bg-muted border border-border/70 p-4 overflow-x-auto text-[13px] font-mono leading-[1.6] text-foreground/90">
                 <code>{b.lines.join("\n")}</code>
               </pre>
             );
           case "quote":
             return (
-              <blockquote key={key} className="border-l-[3px] border-primary/40 pl-4 py-0.5 text-muted-foreground italic space-y-1">
+              <blockquote key={key} className="mb-4 last:mb-0 border-l-[3px] border-primary/40 pl-4 py-1 text-muted-foreground italic space-y-1.5">
                 {b.lines.map((l, j) => <p key={`${key}-${j}`}>{renderInline(l, `${key}-${j}`)}</p>)}
               </blockquote>
             );
           case "hr":
-            return <hr key={key} className="border-border/60" />;
+            return <hr key={key} className="my-6 border-border/60" />;
           case "p":
           default:
-            return <p key={key} className="whitespace-pre-wrap">{renderInline((b as { text: string }).text, key)}</p>;
+            return <p key={key} className="mb-4 last:mb-0">{renderInline((b as { text: string }).text, key)}</p>;
         }
       })}
     </div>

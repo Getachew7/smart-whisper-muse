@@ -339,6 +339,14 @@ export const listDocuments = async (workspaceId: string): Promise<ApiDocument[]>
     mapDocument,
   );
 
+export interface RetrievalStats {
+  avgSources: number;
+  avgChunks: number;
+  fullReadAnswers: number;
+  searchAnswers: number;
+  sourcesHistogram: { "1": number; "2": number; "3": number; "4+": number };
+}
+
 export interface AnalyticsData {
   totalAnswers: number;
   groundedAnswers: number;
@@ -348,6 +356,7 @@ export interface AnalyticsData {
   topCited: { documentId: string; filename: string; answers: number }[];
   neverCited: { documentId: string; filename: string }[];
   answersPerDay: { date: string; count: number }[];
+  retrieval: RetrievalStats;
 }
 
 interface WireAnalytics {
@@ -359,6 +368,13 @@ interface WireAnalytics {
   top_cited: { document_id: string; filename: string; answers: number }[];
   never_cited: { document_id: string; filename: string }[];
   answers_per_day: { date: string; count: number }[];
+  retrieval?: {
+    avg_sources: number;
+    avg_chunks: number;
+    full_read_answers: number;
+    search_answers: number;
+    sources_histogram: { "1": number; "2": number; "3": number; "4+": number };
+  };
 }
 
 /** Workspace-wide trust + usage metrics (grounding, citations, coverage, trend). */
@@ -375,6 +391,13 @@ export const getAnalytics = async (workspaceId: string): Promise<AnalyticsData> 
     topCited: d.top_cited.map((x) => ({ documentId: x.document_id, filename: x.filename, answers: x.answers })),
     neverCited: d.never_cited.map((x) => ({ documentId: x.document_id, filename: x.filename })),
     answersPerDay: d.answers_per_day.map((x) => ({ date: x.date, count: x.count })),
+    retrieval: {
+      avgSources: d.retrieval?.avg_sources ?? 0,
+      avgChunks: d.retrieval?.avg_chunks ?? 0,
+      fullReadAnswers: d.retrieval?.full_read_answers ?? 0,
+      searchAnswers: d.retrieval?.search_answers ?? 0,
+      sourcesHistogram: d.retrieval?.sources_histogram ?? { "1": 0, "2": 0, "3": 0, "4+": 0 },
+    },
   };
 };
 

@@ -121,8 +121,8 @@ function MessageBlock({
     }
     return (
       <motion.div
-        initial={{ opacity: 0, y: 8 }}
-        animate={{ opacity: 1, y: 0 }}
+        initial={{ opacity: 0 }}
+        animate={{ opacity: 1 }}
         className="group flex flex-col items-end"
       >
         {msg.attachments && msg.attachments.length > 0 && (
@@ -163,8 +163,8 @@ function MessageBlock({
 
   return (
     <motion.div
-      initial={{ opacity: 0, y: 8 }}
-      animate={{ opacity: 1, y: 0 }}
+      initial={{ opacity: 0 }}
+      animate={{ opacity: 1 }}
       className="group w-full"
     >
       <div className="min-w-0 space-y-3">
