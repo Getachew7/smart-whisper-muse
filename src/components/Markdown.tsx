@@ -54,7 +54,7 @@ function renderInline(text: string, keyBase: string): React.ReactNode[] {
   text = delatex(text);
   const nodes: React.ReactNode[] = [];
   // Tokenize on `code`, **bold**, *italic* / _italic_
-  const regex = /(`[^`]+`)|(\*\*[^*]+\*\*)|(\*[^*]+\*)|(_[^_]+_)/g;
+ const regex = /(`[^`]+`)|(\*\*[^*]+\*\*)|(\*[^*]+\*)|((?<!\w)_[^_\n]+_(?!\w))/g;
   let last = 0;
   let m: RegExpExecArray | null;
   let i = 0;
