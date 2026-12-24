@@ -310,8 +310,8 @@ function VaultPage() {
   };
 
   // C-light recovery: replacing a failed/empty doc opens the picker, drops the
-  // old row, and ingests the freshly-chosen file. No originals are kept on disk
-  // — the privacy promise stays intact; you just re-supply the file.
+  // old row, and ingests the freshly-chosen file. Deleting the row also removes
+  // its retained original from disk.
   const replaceInputRef = useRef<HTMLInputElement>(null);
   const replaceTargetRef = useRef<string | null>(null);
   const triggerReplace = (id: string) => {
@@ -341,7 +341,7 @@ function VaultPage() {
         />
         <h1 className="font-serif text-3xl font-medium tracking-tight">Documents Vault</h1>
         <p className="mt-1.5 text-sm text-muted-foreground">
-          Files are transcribed, chunked, embedded, then their originals are unlinked from disk for maximum privacy.
+          Files are transcribed, chunked and embedded. Original files are kept on this computer so spreadsheets can be queried exactly, and are removed when you delete the document. With a cloud model, text is sent to that provider.
         </p>
 
         <div

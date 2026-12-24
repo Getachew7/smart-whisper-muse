@@ -208,6 +208,9 @@ export function MindvaultProvider({ children }: { children: ReactNode }) {
   const [workspaces, setWorkspaces] = useState<Workspace[]>([]);
   const [activeWorkspaceId, setActiveWorkspaceId] = useState<string | null>(null);
   const [documents, setDocuments] = useState<Document[]>([]);
+  // The workspace on screen NOW, so a slow response for another one can't replace its list.
+  const currentWorkspaceRef = useRef<string | null>(null);
+  currentWorkspaceRef.current = activeWorkspaceId;
   const [uploads, setUploads] = useState<UploadItem[]>([]);
   const [threads, setThreads] = useState<Thread[]>([]);
   const [activeThreadId, setActiveThreadId] = useState<string | null>(null);
@@ -571,13 +574,15 @@ export function MindvaultProvider({ children }: { children: ReactNode }) {
 
             // Done — refresh the document list for this workspace, then clear the row.
             const fresh = await api.listDocuments(wsId);
-            setDocuments(
-              fresh.map((d) => ({
-                id: d.id, name: d.name, kind: d.kind, category: d.category, folder: d.folder,
-                summary: d.summary, addedAt: d.addedAt, size: d.size,
-                status: d.status, chunkCount: d.chunkCount,
-              })),
-            );
+            if (currentWorkspaceRef.current === wsId) {
+              setDocuments(
+                fresh.map((d) => ({
+                  id: d.id, name: d.name, kind: d.kind, category: d.category, folder: d.folder,
+                  summary: d.summary, addedAt: d.addedAt, size: d.size,
+                  status: d.status, chunkCount: d.chunkCount,
+                })),
+              );
+            }
             setTimeout(() => {
               setUploads((prev) => prev.filter((u) => u.id !== doc.id));
             }, 2500);
@@ -608,6 +613,7 @@ export function MindvaultProvider({ children }: { children: ReactNode }) {
     if (!wsId) return;
     try {
       const fresh = await api.listDocuments(wsId);
+      if (currentWorkspaceRef.current !== wsId) return;
       setDocuments(fresh.map((d) => ({
         id: d.id, name: d.name, kind: d.kind, category: d.category, folder: d.folder,
         summary: d.summary, addedAt: d.addedAt, size: d.size,
@@ -615,6 +621,15 @@ export function MindvaultProvider({ children }: { children: ReactNode }) {
       })));
     } catch { /* ignore */ }
   }, [activeWorkspaceId]);
+
+  // While any document here is still being processed, keep the list current. Covers files
+  // saved from a chat attachment and uploads already running when the page was refreshed.
+  const hasPendingDocuments = documents.some((d) => isInProgress(d.status));
+  useEffect(() => {
+    if (!hasPendingDocuments) return;
+    const timer = setInterval(() => void refreshDocuments(), 4000);
+    return () => clearInterval(timer);
+  }, [hasPendingDocuments, refreshDocuments]);
 
   // Move a document into a folder (name) or unfile it (null). Folders are
   // implicit — naming one here creates it; emptying the last doc removes it.
@@ -956,30 +971,39 @@ function messageOf(e: unknown): string {
   return e instanceof Error ? e.message : String(e);
 }
 
-// Poll a document's status until it reaches a terminal state.
+const isInProgress = (status: string) =>
+  ["queued", "transcribing", "vectorizing", "processing"].includes((status || "").toLowerCase());
+
+// Poll a document's status until it reaches a terminal state. A large file can take many
+// minutes (the embedding provider's per-minute limit is waited out), so keep checking for
+// hours, but less often after the first two minutes.
 async function pollUntilDone(
   documentId: string,
   onStatus: (status: string) => void,
-  { intervalMs = 800, maxTries = 150 }: { intervalMs?: number; maxTries?: number } = {},
 ): Promise<void> {
+  const startedAt = Date.now();
+  const maxMs = 3 * 60 * 60 * 1000;
   // A freshly-created document can return 404 from the status endpoint for a
   // little while (it's committed, but a fresh read connection races with the
   // background ingest task's writes). That's "not visible yet", NOT a failure —
-  // keep waiting. Only a persistent run of genuine network errors is a failure.
+  // keep waiting, within reason: a document deleted mid-upload stays 404 forever.
   let networkErrors = 0;
+  let notFound = 0;
   const maxNetworkErrors = 6;
+  const maxNotFound = 60;
 
-  for (let i = 0; i < maxTries; i++) {
+  while (Date.now() - startedAt < maxMs) {
     try {
       const s = await api.getDocumentStatus(documentId);
-      if ("notFound" in s) {
-        // Not visible yet — keep polling, don't count as an error.
-        await new Promise((r) => setTimeout(r, intervalMs));
-        continue;
-      }
       networkErrors = 0;
-      onStatus(s.status);
-      if (s.status === "ready" || s.status === "error") return;
+      if ("notFound" in s) {
+        notFound += 1;
+        if (notFound >= maxNotFound) return;
+      } else {
+        notFound = 0;
+        onStatus(s.status);
+        if (s.status === "ready" || s.status === "error") return;
+      }
     } catch {
       networkErrors += 1;
       if (networkErrors >= maxNetworkErrors) {
@@ -987,7 +1011,7 @@ async function pollUntilDone(
         return;
       }
     }
+    const intervalMs = Date.now() - startedAt < 120_000 ? 800 : 4000;
     await new Promise((r) => setTimeout(r, intervalMs));
   }
-  // Ran out of tries without a terminal status — leave the last known state.
 }
