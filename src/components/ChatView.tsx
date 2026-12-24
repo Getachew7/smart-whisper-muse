@@ -416,13 +416,23 @@ function ProvenancePanel({
   query?: string;
   onOpenDocument?: (d: OpenDoc) => void;
 }) {
-  const { claims, summary } = provenance;
+  const { claims } = provenance;
   if (!claims || claims.length === 0) return null;
 
   const highlight = buildHighlightRegex(query);
-  const flagged = summary.flagged ?? claims.filter((c) => !c.grounded).length;
-  const grounded = summary.grounded ?? claims.length - flagged;
-  const hasFlagged = flagged > 0;
+  const statusOf = (c: api.ProvenanceClaim) => c.status ?? (c.grounded ? "supported" : "not_found");
+  const count = (s: string) => claims.filter((c) => statusOf(c) === s).length;
+  const supported = count("supported");
+  const partial = count("partial");
+  const notFound = count("not_found");
+  const hasFlagged = supported < claims.length;
+  // Saved before the stricter check: those results measured similarity, not support.
+  const isOldCheck = claims.every((c) => c.status === undefined);
+  const headline = [
+    `${supported} of ${claims.length} ${isOldCheck ? "matched" : "supported"}`,
+    partial > 0 ? `${partial} partly` : "",
+    notFound > 0 ? `${notFound} not found` : "",
+  ].filter(Boolean).join(" · ");
 
   return (
     <Accordion type="single" collapsible className="w-full">
@@ -445,23 +455,29 @@ function ProvenancePanel({
             ) : (
               <ShieldCheck className="h-3.5 w-3.5 shrink-0" />
             )}
-            {hasFlagged
-              ? `${flagged} claim${flagged === 1 ? "" : "s"} need verification`
-              : `${grounded}/${claims.length} claim${claims.length === 1 ? "" : "s"} grounded`}
+            {headline}
           </span>
         </AccordionTrigger>
         <AccordionContent className="pb-3">
+          {isOldCheck && (
+            <p className="mb-2 text-[11px] text-muted-foreground">
+              Checked by an older, less reliable method. Ask again for a current check.
+            </p>
+          )}
           <ul className="space-y-2.5">
-            {claims.map((c, i) => (
+            {claims.map((c, i) => {
+              const status = statusOf(c);
+              const lines = c.excerpts?.length ? c.excerpts : c.excerpt ? [c.excerpt] : [];
+              return (
               <li
                 key={i}
                 className={cn(
                   "rounded-lg border bg-surface px-3 py-2",
-                  c.grounded ? "border-border/60" : "border-caution-foreground/30",
+                  status === "supported" ? "border-border/60" : "border-caution-foreground/30",
                 )}
               >
                 <p className="text-[12.5px] leading-[1.5] text-foreground">{c.claim}</p>
-                {c.grounded ? (
+                {status !== "not_found" ? (
                   <div className="mt-1.5 space-y-1.5">
                     <div className="flex items-center gap-1.5 text-[11px] text-muted-foreground">
                       {onOpenDocument && c.source_id ? (
@@ -471,7 +487,7 @@ function ProvenancePanel({
                             onOpenDocument({
                               documentId: c.source_id!,
                               filename: c.source,
-                              targets: c.excerpt ? [c.excerpt] : [],
+                              targets: lines,
                               query,
                             })
                           }
@@ -491,24 +507,44 @@ function ProvenancePanel({
                           </span>
                         </>
                       )}
-                      <span className="shrink-0 text-muted-foreground/60">
-                        · {((c.confidence ?? 0) * 100).toFixed(1)}% match
+                      <span
+                        className={cn(
+                          "shrink-0",
+                          status === "supported" ? "text-muted-foreground/60" : "text-caution-foreground",
+                        )}
+                      >
+                        · {isOldCheck ? "matched" : status === "supported" ? "supported" : "partly supported"}
                       </span>
                     </div>
-                    {c.excerpt && (
-                      <p className="border-l-2 border-source-foreground/30 pl-2.5 text-[12px] leading-[1.55] text-muted-foreground">
-                        <HighlightedText text={c.excerpt} re={highlight} />
+                    {lines.map((line, k) => (
+                      <p
+                        key={k}
+                        className="border-l-2 border-source-foreground/30 pl-2.5 text-[12px] leading-[1.55] text-muted-foreground"
+                      >
+                        <HighlightedText text={line} re={highlight} />
+                      </p>
+                    ))}
+                    {status === "partial" && (
+                      <p className="text-[11px] text-caution-foreground">
+                        {c.reason === "opposite"
+                          ? "The quoted text may say the opposite. Check it before relying on this."
+                          : c.reason === "subject"
+                            ? "The value matches, but the quoted text may be about something else."
+                          : c.missing?.length
+                            ? `Not in the quoted text: ${c.missing.join(", ")}`
+                            : "Similar, but not clearly the same. Check it before relying on this."}
                       </p>
                     )}
                   </div>
                 ) : (
                   <div className="mt-1.5 flex items-center gap-1.5 text-[11px] text-caution-foreground">
                     <ShieldAlert className="h-3 w-3 shrink-0" />
-                    No supporting passage found — verify this independently.
+                    Not found in the sources this answer used. Verify it before relying on it.
                   </div>
                 )}
               </li>
-            ))}
+              );
+            })}
           </ul>
         </AccordionContent>
       </AccordionItem>

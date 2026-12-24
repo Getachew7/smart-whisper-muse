@@ -798,6 +798,11 @@ export interface ProvenanceClaim {
   excerpt: string;      // the supporting clause within that document
   confidence: number;   // 0..1
   grounded: boolean;    // false => flagged as unsupported
+  // Absent on answers saved before the stricter check existed.
+  status?: "supported" | "partial" | "not_found";
+  excerpts?: string[];  // the quoted lines (excerpt is the first of them)
+  missing?: string[];   // details or wording the quoted lines don't contain
+  reason?: "" | "opposite" | "paraphrase" | "subject";
 }
 
 export interface ProvenanceSummary {
@@ -805,6 +810,9 @@ export interface ProvenanceSummary {
   grounded: number;
   flagged: number;
   all_grounded: boolean;
+  supported?: number;
+  partial?: number;
+  not_found?: number;
 }
 
 export type ChatEvent =

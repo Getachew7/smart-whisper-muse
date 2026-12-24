@@ -51,6 +51,14 @@ function delatex(text: string): string {
 
 /* ---- inline formatting: bold / italic / code, applied to a text string ---- */
 function renderInline(text: string, keyBase: string): React.ReactNode[] {
+  // Models write <br> inside table cells, where Markdown has no other line break.
+  const parts = text.split(/\s*<br\s*\/?>\s*/i);
+  if (parts.length > 1) {
+    return parts.flatMap((part, j) => [
+      ...(j > 0 ? [<br key={`${keyBase}-br${j}`} />] : []),
+      ...renderInline(part, `${keyBase}-l${j}`),
+    ]);
+  }
   text = delatex(text);
   const nodes: React.ReactNode[] = [];
   // Tokenize on `code`, **bold**, *italic* / _italic_
@@ -220,8 +228,12 @@ const HEADING_CLASS: Record<number, string> = {
   6: "text-[0.8rem] font-semibold mt-5 mb-1.5 uppercase tracking-[0.09em] text-muted-foreground first:mt-0",
 };
 
+// gpt-oss marks citations as 【file.docx】 or 【file.docx†L1-L9】; show them as (file.docx).
+// Only when the mark holds a file name, so real 【…】 text in a document is left alone.
+const CITATION_MARK = /\s*【([^】†]+\.[A-Za-z0-9]{2,5})(?:†[^】]*)?】/g;
+
 export function Markdown({ content }: { content: string }) {
-  const blocks = parseBlocks(content);
+  const blocks = parseBlocks(content.replace(CITATION_MARK, " ($1)"));
   return (
     <div className="text-[15px] leading-[1.75] text-foreground">
       {blocks.map((b, idx) => {
