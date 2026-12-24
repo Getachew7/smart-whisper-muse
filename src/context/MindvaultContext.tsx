@@ -781,6 +781,12 @@ export function MindvaultProvider({ children }: { children: ReactNode }) {
         // Aborting the stream (user pressed Stop) is not an error.
         if (!(e instanceof DOMException && e.name === "AbortError")) {
           setBackendError(messageOf(e));
+          patch((t) => ({
+            ...t,
+            messages: t.messages.map((m) =>
+              m.id === assistantId ? { ...m, content: m.content || `⚠️ ${messageOf(e)}` } : m,
+            ),
+          }));
         }
       } finally {
         streamAbortRef.current = null;
@@ -879,6 +885,7 @@ export function MindvaultProvider({ children }: { children: ReactNode }) {
     } catch (e) {
       if (!(e instanceof DOMException && e.name === "AbortError")) {
         setBackendError(messageOf(e));
+        patch((t) => ({ ...t, messages: t.messages.map((m) => (m.id === assistantId ? { ...m, content: m.content || `⚠️ ${messageOf(e)}` } : m)) }));
       }
     } finally {
       streamAbortRef.current = null;

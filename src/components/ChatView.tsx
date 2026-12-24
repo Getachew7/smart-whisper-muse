@@ -197,8 +197,11 @@ function MessageBlock({
 
         {/* While streaming with no answer text yet → Gemini-style three dots */}
         {msg.streaming && !msg.content ? (
-          <div className="thinking-dots py-1" aria-label="Thinking">
-            <span /><span /><span />
+          <div>
+            <div className="thinking-dots py-1" aria-label="Thinking">
+              <span /><span /><span />
+            </div>
+            <SlowReplyNote progress={(msg.thinking?.length ?? 0) + (msg.steps?.length ?? 0)} />
           </div>
         ) : (
           <div>
@@ -398,6 +401,23 @@ function HoverReveal({ children }: { children: ReactNode }) {
     <div className="grid grid-rows-[0fr] transition-[grid-template-rows] duration-200 ease-out group-hover:grid-rows-[1fr] focus-within:grid-rows-[1fr]">
       <div className="overflow-hidden">{children}</div>
     </div>
+  );
+}
+
+/** Says something when a model has been silent for a while, so waiting doesn't look like a
+ *  failure. The backend gives up by itself after about a minute and a half. */
+function SlowReplyNote({ progress }: { progress: number }) {
+  const [slow, setSlow] = useState(false);
+  useEffect(() => {
+    setSlow(false);
+    const timer = setTimeout(() => setSlow(true), 20_000);
+    return () => clearTimeout(timer);
+  }, [progress]);
+  if (!slow) return null;
+  return (
+    <p className="text-[12px] text-muted-foreground" role="status">
+      The model hasn't replied yet. If it stays busy, you'll see an error here, or you can stop and choose another model.
+    </p>
   );
 }
 
