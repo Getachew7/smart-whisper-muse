@@ -526,7 +526,11 @@ function ProvenancePanel({
                     ))}
                     {status === "partial" && (
                       <p className="text-[11px] text-caution-foreground">
-                        {c.reason === "opposite"
+                        {c.reason === "source"
+                          ? `Found in ${c.source}, but the answer says ${c.missing?.[0] ?? "another date"}. It may be credited to the wrong document.`
+                          : c.reason === "combined"
+                          ? "This sums up several documents, so no single passage shows it."
+                          : c.reason === "opposite"
                           ? "The quoted text may say the opposite. Check it before relying on this."
                           : c.reason === "subject"
                             ? "The value matches, but the quoted text may be about something else."

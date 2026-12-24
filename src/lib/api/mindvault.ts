@@ -802,7 +802,7 @@ export interface ProvenanceClaim {
   status?: "supported" | "partial" | "not_found";
   excerpts?: string[];  // the quoted lines (excerpt is the first of them)
   missing?: string[];   // details or wording the quoted lines don't contain
-  reason?: "" | "opposite" | "paraphrase" | "subject";
+  reason?: "" | "opposite" | "paraphrase" | "subject" | "source" | "combined";
 }
 
 export interface ProvenanceSummary {
