@@ -21,6 +21,9 @@ export interface OpenDoc {
   query?: string;
 }
 
+// The line MindVault puts above each page of a scanned PDF; not part of the document.
+const PAGE_LINE = /^\[Page (\d+)(, read from a picture)?[^\]]*\]$/;
+
 const escapeRegExp = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 
 // Drag-to-resize bounds for the reader panel (desktop). Width persists in
@@ -38,6 +41,19 @@ const MV_TABLE_CSS =
   // Sheet cells: as wide as their text up to a limit, then wrap, so one long sentence can't push
   // the other columns off the screen. A merged cell uses the width of the columns it covers.
   ".mv-sheet th,.mv-sheet td{white-space:pre-line}.mv-sheet th{position:static}.mv-sheet .mv-cell{width:max-content;max-width:20rem;overflow-wrap:anywhere}";
+
+/** The kept original's bytes, or null if none was kept. */
+async function viewFile(documentId: string): Promise<ArrayBuffer | null> {
+  let r: Response;
+  try {
+    r = await api.apiFetch(`${api.rawDocumentUrl(documentId)}?view=1`);
+  } catch {
+    throw new Error("The browser could not get it from MindVault. A download manager or another browser extension may be blocking it.");
+  }
+  if (r.status === 404) return null;
+  if (!r.ok) throw new Error(`MindVault answered with error ${r.status}`);
+  return r.arrayBuffer();
+}
 
 // How a file's retained original should be rendered, derived from its extension.
 // "textlike" (txt/pptx/unknown) keeps the indexed-text view and just offers a
@@ -317,6 +333,10 @@ export function DocReader({ doc, onClose }: { doc: OpenDoc | null; onClose: () =
     const id = doc.documentId;
     const url = api.rawDocumentUrl(id);
     let cancelled = false;
+    const failed = (e: unknown) => {
+      if (!cancelled)
+        setOrig({ status: "none", reason: "render-failed", detail: e instanceof Error ? e.message : String(e) });
+    };
 
     if (pdfUrlRef.current) {
       URL.revokeObjectURL(pdfUrlRef.current);
@@ -333,27 +353,16 @@ export function DocReader({ doc, onClose }: { doc: OpenDoc | null; onClose: () =
 
     if (willRenderOriginal && origKind === "pdf") {
       setOrig({ status: "loading" });
-      // Plain GET — a Range header trips a CORS preflight the API doesn't allow.
-      // We only need existence, so cancel the body immediately; the <iframe>
-      // then loads /raw directly and the browser renders it inline.
-      api.apiFetch(url)
-        .then((r) => {
-          try {
-            r.body?.cancel();
-          } catch {
-            /* ignore */
-          }
+      viewFile(id)
+        .then((buf) => {
           if (cancelled) return;
-          if (r.ok) {
-            setOrig({ status: "ready" });
-            setHasOriginal(true);
-          } else {
-            setOrig({ status: "none", reason: "no-original" });
-          }
+          if (!buf) return setOrig({ status: "none", reason: "no-original" });
+          const pdfUrl = URL.createObjectURL(new Blob([buf], { type: "application/pdf" }));
+          pdfUrlRef.current = pdfUrl;
+          setOrig({ status: "ready", pdfUrl });
+          setHasOriginal(true);
         })
-        .catch(() => {
-          if (!cancelled) setOrig({ status: "none", reason: "render-failed" });
-        });
+        .catch(failed);
       return () => {
         cancelled = true;
       };
@@ -361,13 +370,12 @@ export function DocReader({ doc, onClose }: { doc: OpenDoc | null; onClose: () =
 
     if (willRenderOriginal && origKind === "docx") {
       setOrig({ status: "loading" });
-      api.apiFetch(url)
-        .then(async (r) => {
-          if (!r.ok) {
+      viewFile(id)
+        .then(async (buf) => {
+          if (!buf) {
             if (!cancelled) setOrig({ status: "none", reason: "no-original" });
             return;
           }
-          const buf = await r.arrayBuffer();
           // eslint-disable-next-line @typescript-eslint/no-explicit-any
           const mammoth: any = await import("mammoth");
           const convert = mammoth.convertToHtml || mammoth.default?.convertToHtml;
@@ -382,9 +390,7 @@ export function DocReader({ doc, onClose }: { doc: OpenDoc | null; onClose: () =
           setOrig({ status: "ready", docxHtml });
           setHasOriginal(true);
         })
-        .catch(() => {
-          if (!cancelled) setOrig({ status: "none", reason: "render-failed" });
-        });
+        .catch(failed);
       return () => {
         cancelled = true;
       };
@@ -392,13 +398,13 @@ export function DocReader({ doc, onClose }: { doc: OpenDoc | null; onClose: () =
 
     if (willRenderOriginal && origKind === "markdown") {
       setOrig({ status: "loading" });
-      api.apiFetch(url)
-        .then(async (r) => {
-          if (!r.ok) {
+      viewFile(id)
+        .then(async (buf) => {
+          if (!buf) {
             if (!cancelled) setOrig({ status: "none", reason: "no-original" });
             return;
           }
-          const text = await r.text();
+          const text = new TextDecoder().decode(buf);
           // eslint-disable-next-line @typescript-eslint/no-explicit-any
           const mod: any = await import("marked");
           const marked = mod.marked || mod.default || mod;
@@ -407,9 +413,7 @@ export function DocReader({ doc, onClose }: { doc: OpenDoc | null; onClose: () =
           setOrig({ status: "ready", docxHtml });
           setHasOriginal(true);
         })
-        .catch(() => {
-          if (!cancelled) setOrig({ status: "none", reason: "render-failed" });
-        });
+        .catch(failed);
       return () => {
         cancelled = true;
       };
@@ -417,20 +421,18 @@ export function DocReader({ doc, onClose }: { doc: OpenDoc | null; onClose: () =
 
     if (willRenderOriginal && origKind === "csv") {
       setOrig({ status: "loading" });
-      api.apiFetch(url)
-        .then(async (r) => {
-          if (!r.ok) {
+      viewFile(id)
+        .then(async (buf) => {
+          if (!buf) {
             if (!cancelled) setOrig({ status: "none", reason: "no-original" });
             return;
           }
-          const text = await r.text();
+          const text = new TextDecoder().decode(buf);
           if (cancelled) return;
           setOrig({ status: "ready", csvRows: parseCSV(text) });
           setHasOriginal(true);
         })
-        .catch(() => {
-          if (!cancelled) setOrig({ status: "none", reason: "render-failed" });
-        });
+        .catch(failed);
       return () => {
         cancelled = true;
       };
@@ -438,13 +440,12 @@ export function DocReader({ doc, onClose }: { doc: OpenDoc | null; onClose: () =
 
     if (willRenderOriginal && origKind === "xlsx") {
       setOrig({ status: "loading" });
-      api.apiFetch(url)
-        .then(async (r) => {
-          if (!r.ok) {
+      viewFile(id)
+        .then(async (buf) => {
+          if (!buf) {
             if (!cancelled) setOrig({ status: "none", reason: "no-original" });
             return;
           }
-          const buf = await r.arrayBuffer();
           // eslint-disable-next-line @typescript-eslint/no-explicit-any
           const mod: any = await import("xlsx");
           // SheetJS is CJS; under Vite the API may sit on the namespace or on .default.
@@ -461,14 +462,7 @@ export function DocReader({ doc, onClose }: { doc: OpenDoc | null; onClose: () =
           setOrig({ status: "ready", xlsxSheets: sheets });
           setHasOriginal(true);
         })
-        .catch((e) => {
-          if (!cancelled)
-            setOrig({
-              status: "none",
-              reason: "render-failed",
-              detail: e instanceof Error ? e.message : String(e),
-            });
-        });
+        .catch(failed);
       return () => {
         cancelled = true;
       };
@@ -575,6 +569,26 @@ export function DocReader({ doc, onClose }: { doc: OpenDoc | null; onClose: () =
       return a;
     });
   }, [data]);
+
+  // Text the AI read from a picture (a scanned page) can't be marked in the PDF. The passage is
+  // looked up in that text, and the PDF opens at its page. See app/scans.py for the page lines.
+  const scan = useMemo(() => {
+    if (origKind !== "pdf" || !hasCitation) return null;
+    const lines = displayTexts.join("\n").split("\n");
+    if (!lines.some((l) => /^\[Page \d+, read from a picture\]$/.test(l.trim()))) return null;
+    const found = findPassages(prepare(lines.map((l) => (PAGE_LINE.test(l.trim()) ? "" : l))), target).map((p) => {
+      let i = p.units[0];
+      while (i >= 0 && !PAGE_LINE.test(lines[i].trim())) i--;
+      const m = i < 0 ? null : PAGE_LINE.exec(lines[i].trim());
+      return { page: m?.[2] ? Number(m[1]) : 0, text: p.units.slice(0, 4).map((u) => lines[u].trim()).join("\n") };
+    });
+    const first = found.find((f) => f.page);
+    if (!first) return null;
+    return { page: first.page, texts: [...new Set(found.filter((f) => f.page === first.page).map((f) => f.text))].slice(0, 3) };
+  }, [displayTexts, origKind, hasCitation, target]);
+  useEffect(() => {
+    if (scan) setPdfView("plain");
+  }, [scan, doc]);
 
   // Find-in-document: count matches per displayed chunk so they can be numbered
   // globally (for the counter + prev/next). Empty box → query-term highlight;
@@ -731,6 +745,8 @@ export function DocReader({ doc, onClose }: { doc: OpenDoc | null; onClose: () =
                   ? "Loading…"
                   : error
                   ? "Couldn’t load"
+                  : scan
+                  ? `Page ${scan.page}, which the AI read from a picture`
                   : cited?.count
                   ? cited.approx
                     ? "Closest match to the answer’s wording"
@@ -837,7 +853,7 @@ export function DocReader({ doc, onClose }: { doc: OpenDoc | null; onClose: () =
               />
             )}
 
-            {showOriginal && origKind === "pdf" && hasCitation && pdfView !== "plain" && (
+            {showOriginal && origKind === "pdf" && hasCitation && pdfView !== "plain" && (data || error) && !scan && orig.pdfUrl && (
               <>
                 {pdfView === "marked" && (
                   <button
@@ -849,20 +865,20 @@ export function DocReader({ doc, onClose }: { doc: OpenDoc | null; onClose: () =
                   </button>
                 )}
                 <PdfPages
-                  url={rawUrl}
+                  url={orig.pdfUrl ?? ""}
                   target={target}
                   onReady={(found) => setPdfView(found ? "marked" : "plain")}
                 />
               </>
             )}
 
-            {showOriginal && origKind === "pdf" && pdfView === "plain" && target.targets.length > 0 && (
+            {showOriginal && origKind === "pdf" && pdfView === "plain" && (scan || target.targets.length > 0) && (
               <div className="mb-3 rounded-md border-l-2 border-source-foreground bg-source/50 px-3 py-2 text-[12px] leading-relaxed text-foreground/90">
                 <div className="mb-0.5 text-[10px] font-medium uppercase tracking-wide text-source-foreground">
-                  Cited passage
+                  {scan ? `What the AI read on page ${scan.page}` : "Cited passage"}
                 </div>
-                {target.targets.slice(0, 2).map((t, i) => (
-                  <p key={i} className={i > 0 ? "mt-1.5" : ""}>
+                {(scan ? scan.texts : target.targets.slice(0, 2)).map((t, i) => (
+                  <p key={i} className={cn("whitespace-pre-line", i > 0 && "mt-1.5")}>
                     “{t.length > 220 ? `${t.slice(0, 220).trim()}…` : t}”
                   </p>
                 ))}
@@ -871,7 +887,8 @@ export function DocReader({ doc, onClose }: { doc: OpenDoc | null; onClose: () =
 
             {showOriginal && origKind === "pdf" && pdfView === "plain" && (
               <iframe
-                src={rawUrl}
+                key={scan?.page ?? 0}
+                src={`${orig.pdfUrl}#navpanes=0&view=FitH${scan ? `&page=${scan.page}` : ""}`}
                 title={doc?.filename ?? "PDF"}
                 className="min-h-[calc(100vh-12rem)] w-full rounded-md border border-border bg-white"
               />
@@ -1055,7 +1072,7 @@ export function DocReader({ doc, onClose }: { doc: OpenDoc | null; onClose: () =
                             const startIndex = match;
                             if (findTerm) match += line.toLowerCase().split(findTerm.toLowerCase()).length - 1;
                             return (
-                              <div key={k} data-line className="min-h-[1.7em] whitespace-pre-wrap">
+                              <div key={k} data-line data-no-cite={PAGE_LINE.test(line.trim()) || undefined} className="min-h-[1.7em] whitespace-pre-wrap">
                                 {findTerm ? (
                                   <FindMarkedText
                                     text={line}

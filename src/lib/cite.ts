@@ -161,7 +161,7 @@ const plain = (s: string) =>
   s.replace(FILE, " ").replace(/\b(?:sources?|see|from|in)\s*:?\s*[`[\](),;\s]*$/i, " ").replace(/[*_`#>[\]|]+/g, " ").replace(/\s+/g, " ").trim();
 
 /** Notes the app adds under an answer. They name files without citing a passage. */
-const APP_NOTE = /^\W*(?:Read in part|Not everything was read|Partial read|Not used in this answer|This answer was cut off)/i;
+const APP_NOTE = /^\W*(?:Read in part|Read from pictures|Not everything was read|Partial read|Not used in this answer|This answer was cut off)/i;
 
 const isFrom = (c: ProvenanceClaim, id: string, name: string) =>
   c.source_id ? c.source_id === id : c.source.toLowerCase() === name.toLowerCase();

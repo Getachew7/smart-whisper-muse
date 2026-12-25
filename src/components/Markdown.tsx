@@ -1,4 +1,5 @@
 import React, { createContext, useContext, useMemo } from "react";
+import { CITATION } from "@/lib/cite-numbers";
 
 /**
  * A small, dependency-free Markdown renderer tuned for the kind of output
@@ -53,43 +54,77 @@ function delatex(text: string): string {
 export interface Cites {
   /** Names of the files that can be opened. */
   names: string[];
+  /** The files behind the numbers in the text (see cite-numbers): number 1 is numbered[0]. */
+  numbered: string[];
   /** `before` and `after` are the text around the name, which say what it is cited for. */
   open: (name: string, before: string, after: string) => void;
 }
 type Here = Cites & { find: RegExp | null };
 const CiteContext = createContext<Here | null>(null);
 
-/** One file name. Its surroundings are read from the block it is in when it is clicked. */
-function CiteButton({ name }: { name: string }) {
-  const cites = useContext(CiteContext);
-  const click = (e: React.MouseEvent<HTMLButtonElement>) => {
-    const me = e.currentTarget;
-    const block = me.closest("li, p, tr, blockquote, h1, h2, h3, h4, h5, h6");
-    const range = document.createRange();
-    range.selectNodeContents(block ?? me);
-    range.setEndBefore(me);
-    const before = range.toString();
-    range.selectNodeContents(block ?? me);
-    range.setStartAfter(me);
-    cites?.open(name, before, range.toString());
+/** What the block around `me` says before and after it, without the numbers of other citations. */
+function around(me: HTMLElement): [string, string] {
+  const block = me.closest("li, p, tr, blockquote, h1, h2, h3, h4, h5, h6") ?? me;
+  const range = document.createRange();
+  const read = () => {
+    const part = range.cloneContents();
+    part.querySelectorAll("[data-cite]").forEach((x) => x.remove());
+    // Table cells have no space between them.
+    part.querySelectorAll("td, th").forEach((x) => x.append(" "));
+    return part.textContent ?? "";
   };
+  range.selectNodeContents(block);
+  range.setEndBefore(me);
+  const before = read();
+  range.selectNodeContents(block);
+  range.setStartAfter(me);
+  return [before, read()];
+}
+
+/** One cited file, as a number or by name. Opens at what it is cited for. */
+function CiteButton({ name, number }: { name: string; number?: number }) {
+  const cites = useContext(CiteContext);
   return (
     <button
       type="button"
-      onClick={click}
-      title={`Open ${name} at this point`}
-      className="cursor-pointer break-all rounded-[3px] bg-source/50 px-1 text-left text-[0.88em] text-source-foreground underline decoration-dotted decoration-source-foreground/50 underline-offset-[3px] transition-colors hover:bg-source hover:decoration-solid"
+      data-cite={number}
+      onClick={(e) => cites?.open(name, ...around(e.currentTarget))}
+      title={number ? `${name}: open at this point` : `Open ${name} at this point`}
+      aria-label={number ? `Source ${number}: ${name}` : undefined}
+      className={
+        number
+          ? "relative -top-[0.3em] ml-[3px] inline-flex h-[17px] min-w-[17px] cursor-pointer items-center justify-center rounded-[5px] bg-source px-1 text-[10.5px] font-medium leading-none tabular-nums text-source-foreground transition-colors hover:bg-source-foreground hover:text-background"
+          : "cursor-pointer break-all rounded-[3px] bg-source/50 px-1 text-left text-[0.88em] text-source-foreground underline decoration-dotted decoration-source-foreground/50 underline-offset-[3px] transition-colors hover:bg-source hover:decoration-solid"
+      }
     >
-      {name}
+      {number ?? name}
     </button>
   );
 }
 
 /** Plain text, with the file names in it made clickable. */
 function CitedText({ text }: { text: string }) {
-  const find = useContext(CiteContext)?.find;
-  if (!find) return <>{text}</>;
-  return <>{text.split(find).map((part, i) => (i % 2 ? <CiteButton key={i} name={part} /> : part))}</>;
+  const cites = useContext(CiteContext);
+  if (!cites) return <>{text}</>;
+  return (
+    <>
+      {text.split(CITATION).map((part, i) =>
+        i % 2 ? (
+          <React.Fragment key={i}>
+            {part.split(",").map((n) => (
+              <CiteButton key={n} name={cites.numbered[Number(n) - 1] ?? ""} number={Number(n)} />
+            ))}
+          </React.Fragment>
+        ) : cites.find ? (
+          <React.Fragment key={i}>
+            {part.split(cites.find).map((p, k) => (k % 2 ? <CiteButton key={k} name={p} /> : p))}
+          </React.Fragment>
+        ) : (
+          part
+        ),
+      )}
+    </>
+  );
 }
 
 /* A file name in `code` marks becomes a plain clickable name. */

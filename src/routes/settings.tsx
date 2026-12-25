@@ -140,6 +140,7 @@ function SettingsPage() {
   const [deepgramHint, setDeepgramHint] = useState("");
   const [deepgramDiarize, setDeepgramDiarize] = useState(true);
   const [ingestSummary, setIngestSummary] = useState(false);
+  const [readScans, setReadScans] = useState(true);
   const [ollamaUrl, setOllamaUrl] = useState("");
   const [apiKey, setApiKey] = useState(""); // blank = leave unchanged
 
@@ -184,6 +185,7 @@ function SettingsPage() {
         setDeepgramHint(s.deepgramKeyHint);
         setDeepgramDiarize(s.deepgramDiarize);
         setIngestSummary(s.ingestSummaryEnabled);
+        setReadScans(s.readScansEnabled);
         setOllamaUrl(s.ollamaBaseUrl);
       } catch (e) {
         setLoadError(e instanceof Error ? e.message : String(e));
@@ -213,6 +215,7 @@ function SettingsPage() {
         deepgram_transcription_model: deepgramModel,
         deepgram_diarize: deepgramDiarize,
         ingest_summary_enabled: ingestSummary,
+        read_scans_enabled: readScans,
         ...(groqKey.trim() ? { groq_api_key: groqKey.trim() } : {}),
         ...(deepgramKey.trim() ? { deepgram_api_key: deepgramKey.trim() } : {}),
         ...(ctxNum(cloudCtx) ? { cloud_context_chars: ctxNum(cloudCtx) } : {}),
@@ -415,6 +418,19 @@ function SettingsPage() {
           </Row>
           <p className="mt-3 text-xs leading-relaxed text-muted-foreground">
             When on, each uploaded document is summarized by the language model and that summary travels with every chunk, so retrieved snippets carry their document-level context. Costs one model call per document at upload — worthwhile for large, varied document sets; unnecessary for small ones. Existing documents are unaffected until re-uploaded.
+          </p>
+          <Row title="Read scanned PDFs" desc="Let the language model read PDF pages that are pictures: scans, and files where the letters are drawn">
+            <button
+              type="button"
+              aria-pressed={readScans}
+              onClick={() => setReadScans((v) => !v)}
+              className={`px-3 py-1.5 text-xs font-medium rounded-md border transition ${readScans ? "bg-primary text-primary-foreground border-transparent" : "border-border text-muted-foreground hover:text-foreground"}`}
+            >
+              {readScans ? "On" : "Off"}
+            </button>
+          </Row>
+          <p className="mt-3 text-xs leading-relaxed text-muted-foreground">
+            When on, each such page is sent as a picture to the language model chosen above, one call per page. Answers that use these pages say so, because a figure can be misread. When off, these pages are not read.
           </p>
         </section>
 

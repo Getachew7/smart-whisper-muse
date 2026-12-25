@@ -747,6 +747,7 @@ export interface ApiSettings {
   deepgramTranscriptionModel: string;
   deepgramDiarize: boolean;
   ingestSummaryEnabled: boolean;
+  readScansEnabled: boolean;
   hasDeepgramKey: boolean;
   deepgramKeyHint: string;
   ollamaBaseUrl: string;
@@ -782,6 +783,7 @@ interface WireSettings {
   deepgram_transcription_model: string;
   deepgram_diarize: boolean;
   ingest_summary_enabled: boolean;
+  read_scans_enabled?: boolean;
   has_deepgram_key: boolean;
   deepgram_key_hint: string;
   ollama_base_url: string;
@@ -817,6 +819,7 @@ const mapSettings = (s: WireSettings): ApiSettings => ({
   deepgramTranscriptionModel: s.deepgram_transcription_model,
   deepgramDiarize: s.deepgram_diarize,
   ingestSummaryEnabled: s.ingest_summary_enabled,
+  readScansEnabled: s.read_scans_enabled ?? true,
   hasDeepgramKey: s.has_deepgram_key,
   deepgramKeyHint: s.deepgram_key_hint,
   ollamaBaseUrl: s.ollama_base_url,
@@ -848,6 +851,7 @@ export interface SettingsPatch {
   deepgram_transcription_model?: string;
   deepgram_diarize?: boolean;
   ingest_summary_enabled?: boolean;
+  read_scans_enabled?: boolean;
   deepgram_api_key?: string;
   cloud_transcription_model?: string;
   ollama_base_url?: string;

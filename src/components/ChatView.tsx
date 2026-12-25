@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState, FormEvent, DragEvent } from "reac
 import { motion, AnimatePresence } from "framer-motion";
 import { ChevronDown, Send, Paperclip, Cpu, Mic, Sparkles, FileText, FileAudio, FileVideo, FileImage, Square, Copy, Check, RotateCcw, X, Pencil, Telescope, Search, BookOpen, ListTree, Loader2, ShieldAlert, ShieldCheck, Download } from "lucide-react";
 import { useMindvault, ChatMessage, FileKind, AgentStep, SourceRef } from "@/context/MindvaultContext";
-import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
+import { Popover, PopoverContent, PopoverTrigger, PopoverClose } from "@/components/ui/popover";
 import * as api from "@/lib/api/mindvault";
 import { Accordion, AccordionContent, AccordionItem, AccordionTrigger } from "@/components/ui/accordion";
 import { Markdown } from "@/components/Markdown";
@@ -17,6 +17,7 @@ import { cn } from "@/lib/utils";
 import { buildHighlightRegex, HighlightedText } from "@/lib/highlight";
 import { DocReader, OpenDoc } from "@/components/DocReader";
 import { targetAt, targetsOf } from "@/lib/cite";
+import { numberCitations } from "@/lib/cite-numbers";
 import { useAccount } from "@/components/AccountGate";
 import { useModelInfo } from "@/hooks/use-model-info";
 
@@ -94,17 +95,24 @@ function MessageBlock({
   const { documents } = useMindvault();
   const vault = useMemo(() => vaultFiles(documents), [documents]);
 
-  // File names in the answer open at the point they are cited for.
+  // Citations in the answer are small numbers that match the list of sources under it, and
+  // open the file at the point they are cited for. Without that list the names stay.
+  const listed = !!msg.streaming || !!msg.sources?.length;
+  const { text: numberedText, files: numbered } = useMemo(
+    () => (msg.role === "assistant" && listed ? numberCitations(msg.content, vault.names) : { text: msg.content, files: [] }),
+    [msg.role, msg.content, listed, vault],
+  );
   const claims = msg.provenance?.claims;
   const cites = useMemo(
     () => ({
       names: vault.names,
+      numbered,
       open: (name: string, before: string, after: string) => {
         const id = vault.idOf("", name);
         if (id) onOpenDocument?.({ documentId: id, filename: name, query, ...targetAt({ content: msg.content, claims }, { id, name }, before, after) });
       },
     }),
-    [vault, msg.content, claims, query, onOpenDocument],
+    [vault, numbered, msg.content, claims, query, onOpenDocument],
   );
 
   if (msg.role === "user") {
@@ -243,7 +251,7 @@ function MessageBlock({
           </div>
         ) : (
           <div>
-            <Markdown content={msg.content} cites={cites} />
+            <Markdown content={numberedText} cites={cites} />
             {msg.streaming && (
               <span className="thinking-dots ml-1 align-middle inline-flex">
                 <span /><span /><span />
@@ -262,7 +270,7 @@ function MessageBlock({
               onRegenerate={onRegenerate}
             />
             {msg.sources && msg.sources.length > 0 ? (
-              <SourceList msg={msg} vault={vault} query={query} onOpenDocument={onOpenDocument} />
+              <SourceList msg={msg} numbered={numbered} vault={vault} query={query} onOpenDocument={onOpenDocument} />
             ) : (
               <span
                 className="inline-flex items-center gap-1.5 pt-1 text-[11px] text-muted-foreground"
@@ -305,19 +313,31 @@ function vaultFiles(documents: { id: string; name: string }[]): Vault {
 /* Source chips: shows a few inline, hides the rest behind a "+N more" toggle. */
 function SourceList({
   msg,
+  numbered,
   vault,
   query,
   onOpenDocument,
 }: {
   msg: ChatMessage;
+  /** The files cited by number in the answer, in that order. */
+  numbered: string[];
   vault: Vault;
   query?: string;
   onOpenDocument?: (d: OpenDoc) => void;
 }) {
   const [expanded, setExpanded] = useState(false);
   const highlight = buildHighlightRegex(query);
-  const MAX_INLINE = 3;
-  const sources: SourceRef[] = msg.sources ?? [];
+  // Numbered files first, in the answer's order, then the others that were used.
+  const same = (a: string, b: string) => a.toLowerCase() === b.toLowerCase();
+  const sources: SourceRef[] = [
+    ...numbered.map(
+      (name) =>
+        msg.sources?.find((s) => same(s.name, name)) ?? { id: vault.idOf("", name) ?? "", name, kind: "text" as FileKind },
+    ),
+    ...(msg.sources ?? []).filter((s) => !numbered.some((name) => same(s.name, name))),
+  ];
+  // Every number in the text should be findable here without a click, within reason.
+  const MAX_INLINE = Math.max(3, Math.min(numbered.length, 6));
   const overflow = sources.length - MAX_INLINE;
   const visible = expanded ? sources : sources.slice(0, MAX_INLINE);
 
@@ -351,8 +371,12 @@ function SourceList({
                     : `Found via search, not read in full — ${s.name}`
                 }
               >
-                <Icon className="h-3 w-3 text-source-foreground/70 shrink-0" />
-                <span className="truncate max-w-[160px]">{s.name}</span>
+                {n < numbered.length ? (
+                  <span className="shrink-0 text-[10.5px] font-semibold tabular-nums">{n + 1}</span>
+                ) : (
+                  <Icon className="h-3 w-3 text-source-foreground/70 shrink-0" />
+                )}
+                <span className="truncate max-w-[180px]">{s.name}</span>
                 {s.readInFull ? (
                   count > 0 && <span className="text-source-foreground/60">· {count}</span>
                 ) : attached ? null : (
@@ -415,7 +439,8 @@ function SourceList({
               )}
               {onOpenDocument && id && (
                 <div className="border-t border-border bg-surface px-3 py-2">
-                  <button
+                  <PopoverClose asChild>
+                <button
                     type="button"
                     onClick={() =>
                       onOpenDocument({
@@ -430,6 +455,7 @@ function SourceList({
                     <BookOpen className="h-3.5 w-3.5" />
                     {target.targets.length + target.about.length > 0 ? "Open at the cited passage" : "Open full document"}
                   </button>
+                </PopoverClose>
                 </div>
               )}
             </PopoverContent>
