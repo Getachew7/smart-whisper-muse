@@ -18,6 +18,8 @@ import {
   Search,
   Star,
   LogOut,
+  KeyRound,
+  Users,
   X,
 } from "lucide-react";
 import { motion, AnimatePresence } from "framer-motion";
@@ -55,13 +57,18 @@ import {
 import { cn } from "@/lib/utils";
 import { useMindvault, Thread } from "@/context/MindvaultContext";
 import { useAccount } from "@/components/AccountGate";
+import { PasswordForm } from "@/components/PasswordForm";
+import { ShareWorkspace } from "@/components/ShareWorkspace";
+import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 
-/** Who is signed in, with a menu to sign out. */
+/** Who is signed in, with a menu to change the password or sign out. */
 function AccountMenu({ compact = false }: { compact?: boolean }) {
   const { user, signOut } = useAccount();
+  const [changing, setChanging] = useState(false);
   const words = user.name.trim().split(/\s+/);
   const initials = (words[0][0] + (words.length > 1 ? words[words.length - 1][0] : "")).toUpperCase();
   return (
+    <>
     <DropdownMenu>
       <DropdownMenuTrigger asChild>
         <button
@@ -87,6 +94,9 @@ function AccountMenu({ compact = false }: { compact?: boolean }) {
         </button>
       </DropdownMenuTrigger>
       <DropdownMenuContent align="start" side="top" className="w-56">
+        <DropdownMenuItem className="gap-2" onClick={() => setChanging(true)}>
+          <KeyRound className="h-3.5 w-3.5" /> Change password
+        </DropdownMenuItem>
         <DropdownMenuItem
           className="gap-2"
           onClick={() => signOut().catch((e) => toast.error(`Could not sign out: ${(e as Error).message}`))}
@@ -95,17 +105,28 @@ function AccountMenu({ compact = false }: { compact?: boolean }) {
         </DropdownMenuItem>
       </DropdownMenuContent>
     </DropdownMenu>
+    <Dialog open={changing} onOpenChange={setChanging}>
+      <DialogContent className="max-w-sm">
+        <DialogHeader>
+          <DialogTitle>Change password</DialogTitle>
+          <DialogDescription>This signs you out in every other browser.</DialogDescription>
+        </DialogHeader>
+        <PasswordForm onDone={() => { setChanging(false); toast.success("Your password is changed."); }} />
+      </DialogContent>
+    </Dialog>
+    </>
   );
 }
 
-const navItems = [
+const navItems: { title: string; url: string; icon: typeof Users; adminOnly?: boolean }[] = [
   { title: "Chat", url: "/", icon: MessageSquare },
   { title: "Knowledge Base", url: "/knowledge", icon: Database },
   { title: "Ledger", url: "/ledger", icon: ScrollText },
   { title: "Timeline", url: "/timeline", icon: History },
   { title: "Documents Vault", url: "/vault", icon: FolderUp },
   { title: "Analytics", url: "/analytics", icon: BarChart3 },
-  { title: "Settings", url: "/settings", icon: Settings },
+  { title: "People", url: "/people", icon: Users, adminOnly: true },
+  { title: "Settings", url: "/settings", icon: Settings, adminOnly: true },
 ];
 
 // ---------------------------------------------------------------------------
@@ -299,6 +320,10 @@ export function AppSidebar() {
   const [newWorkspaceName, setNewWorkspaceName] = useState("");
   const [workspacePendingDelete, setWorkspacePendingDelete] = useState<string | null>(null);
 
+  const { user } = useAccount();
+  const [sharing, setSharing] = useState(false);
+  const visibleNav = navItems.filter((item) => !item.adminOnly || user.role === "admin");
+
   const pct = Math.min(100, (storageUsedMb / storageQuotaMb) * 100);
   const isOnChatRoute = pathname === "/";
 
@@ -392,7 +417,13 @@ export function AppSidebar() {
                 <Plus className="h-3.5 w-3.5" />
                 <span>New workspace</span>
               </DropdownMenuItem>
-              {workspaces.length > 1 && (
+              {activeWorkspace.myRole === "owner" && (
+                <DropdownMenuItem onClick={() => setSharing(true)} className="gap-2 text-sm">
+                  <Users className="h-3.5 w-3.5" />
+                  <span className="truncate">People in “{activeWorkspace.name}”</span>
+                </DropdownMenuItem>
+              )}
+              {workspaces.length > 1 && activeWorkspace.myRole === "owner" && (
                 <DropdownMenuItem
                   onClick={() => setWorkspacePendingDelete(activeWorkspace.id)}
                   className="gap-2 text-sm text-destructive focus:text-destructive"
@@ -412,7 +443,7 @@ export function AppSidebar() {
           {!collapsed && <SidebarGroupLabel className="text-[10px] uppercase tracking-[0.18em]">Navigate</SidebarGroupLabel>}
           <SidebarGroupContent>
             <SidebarMenu>
-              {navItems.map((item) => {
+              {visibleNav.map((item) => {
                 const active = pathname === item.url;
                 return (
                   <SidebarMenuItem key={item.url}>
@@ -575,6 +606,8 @@ export function AppSidebar() {
         </AlertDialogContent>
       </AlertDialog>
 
+      <ShareWorkspace workspace={sharing ? activeWorkspace : null} onClose={() => setSharing(false)} />
+
       {/* New workspace */}
       <AlertDialog open={showNewWorkspace} onOpenChange={setShowNewWorkspace}>
         <AlertDialogContent>
@@ -622,7 +655,7 @@ export function AppSidebar() {
             <AlertDialogTitle>Delete this workspace?</AlertDialogTitle>
             <AlertDialogDescription>
               All of this workspace's conversations and documents — including their embedded chunks in the
-              vector store — will be permanently removed. This cannot be undone.
+              vector store — will be permanently removed, for everyone who belongs to it. This cannot be undone.
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>

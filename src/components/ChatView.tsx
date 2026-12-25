@@ -16,6 +16,19 @@ import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 import { buildHighlightRegex, HighlightedText } from "@/lib/highlight";
 import { DocReader, OpenDoc } from "@/components/DocReader";
+import { useAccount } from "@/components/AccountGate";
+import { useModelInfo } from "@/hooks/use-model-info";
+
+/** What is true with the current settings, not a promise. */
+function WhereContentGoes() {
+  const info = useModelInfo();
+  if (!info) return null;
+  return info.sendsTo.length === 0 ? (
+    <>Nothing is sent to an outside service.</>
+  ) : (
+    <>Questions and content from your files are sent to {info.sendsTo.join(" and ")} for processing.</>
+  );
+}
 
 const SUGGESTIONS = [
   "Summarize my last meeting",
@@ -828,7 +841,7 @@ function EmptyChat({ onPick }: { onPick: (s: string) => void }) {
         Ask your <span className="text-primary">second brain</span>
       </h2>
       <p className="mt-2 text-sm text-muted-foreground max-w-md">
-        Grounded answers from your private files. Nothing leaves your machine.
+        Grounded answers from your files. <WhereContentGoes />
       </p>
       <div className="mt-8 grid grid-cols-1 sm:grid-cols-2 gap-2 max-w-xl w-full">
         {SUGGESTIONS.map((s) => (
@@ -981,6 +994,7 @@ export function ChatView() {
   const dragDepth = useRef(0); // nested dragenter/leave counter (children fire events too)
   const [openDoc, setOpenDoc] = useState<OpenDoc | null>(null);
   const [settings, setSettings] = useState<api.ApiSettings | null>(null);
+  const isAdmin = useAccount().user.role === "admin"; // the model is one setting for everyone
 
   const loadSettings = () => {
     api.getSettings().then(setSettings).catch(() => {
@@ -988,8 +1002,8 @@ export function ChatView() {
     });
   };
   useEffect(() => {
-    loadSettings();
-  }, []);
+    if (isAdmin) loadSettings();
+  }, [isAdmin]);
 
   // Switch the active LLM / transcription provider straight from the composer,
   // writing to the SAME settings the Settings page uses (so the backend and the
@@ -1534,6 +1548,8 @@ export function ChatView() {
                   <Sparkles className="h-3.5 w-3.5" />
                   Synthesis{deepSynthesis ? " · on" : ""}
                 </Button>
+                {isAdmin && (
+                <>
                 <DropdownMenu>
                   <DropdownMenuTrigger asChild>
                     <Button type="button" variant="ghost" size="sm" className="h-8 gap-1.5 text-xs text-muted-foreground min-w-0 max-w-[180px]" title={`Model: ${modelLabel ?? "—"} — tap to switch provider`}>
@@ -1582,6 +1598,8 @@ export function ChatView() {
                     ))}
                   </DropdownMenuContent>
                 </DropdownMenu>
+                </>
+                )}
               </div>
               {isStreaming ? (
                 <Button
@@ -1606,7 +1624,7 @@ export function ChatView() {
             </div>
           </form>
           <div className="text-center text-[10px] uppercase tracking-[0.18em] text-muted-foreground/60 mt-2">
-            Local · Private · Grounded in your vault
+            Grounded in your vault
           </div>
         </div>
       </div>

@@ -9,6 +9,7 @@ import {
   ReactNode,
 } from "react";
 
+import { useAccount } from "@/components/AccountGate";
 import * as api from "@/lib/api/mindvault";
 import { toast } from "sonner";
 
@@ -81,6 +82,8 @@ export interface Workspace {
   name: string;
   emoji: string;
   starred: boolean;
+  /** "owner" may rename, share and delete it. */
+  myRole: api.MemberRole;
 }
 
 export interface Thread {
@@ -110,6 +113,7 @@ interface MindvaultState {
   enqueueFiles: (files: File[]) => void;
   deleteDocument: (id: string) => void;
   refreshDocuments: () => Promise<void>;
+  refreshWorkspaces: () => Promise<void>;
   moveDocument: (id: string, folder: string | null) => void;
   moveDocuments: (ids: string[], folder: string | null) => void;
   deleteDocuments: (ids: string[]) => void;
@@ -177,7 +181,7 @@ function statusProgress(s: UploadStatus): number {
   }
 }
 
-const PLACEHOLDER_WORKSPACE: Workspace = { id: "", name: "Loading…", emoji: "" };
+const PLACEHOLDER_WORKSPACE: Workspace = { id: "", name: "Loading…", emoji: "", starred: false, myRole: "member" };
 
 // Remember the last workspace + thread the user had open, so reopening the app
 // lands them back where they left off instead of on the first workspace. Wrapped
@@ -205,6 +209,7 @@ function writeLS(key: string, value: string | null): void {
 }
 
 export function MindvaultProvider({ children }: { children: ReactNode }) {
+  const { user } = useAccount();
   const [workspaces, setWorkspaces] = useState<Workspace[]>([]);
   const [activeWorkspaceId, setActiveWorkspaceId] = useState<string | null>(null);
   const [documents, setDocuments] = useState<Document[]>([]);
@@ -220,7 +225,12 @@ export function MindvaultProvider({ children }: { children: ReactNode }) {
   const stopStreaming = useCallback(() => {
     streamAbortRef.current?.abort();
   }, []);
-  const [backendError, setBackendError] = useState<string | null>(null);
+  const [backendError, setError] = useState<string | null>(null);
+  // Also shown on screen: the backend can refuse things, such as deleting a colleague's file.
+  const setBackendError = useCallback((message: string | null) => {
+    setError(message);
+    if (message) toast.error(message, { id: "backend-error" });
+  }, []);
 
   const activeWorkspace =
     workspaces.find((w) => w.id === activeWorkspaceId) ?? workspaces[0] ?? PLACEHOLDER_WORKSPACE;
@@ -260,22 +270,26 @@ export function MindvaultProvider({ children }: { children: ReactNode }) {
   }, [activeThreadId]);
 
   // -------- Initial load: workspaces -----------------------------------------
+  // Also used when what you may open changes: sharing, or a deletion that was refused.
+  const refreshWorkspaces = useCallback(async () => {
+    try {
+      let ws = await api.listWorkspaces();
+      // You can be left without any: removed from a shared one, or it was deleted.
+      if (ws.length === 0) ws = [await api.createWorkspace({ name: `${user.name}'s workspace` })];
+      setBackendError(null);
+      setWorkspaces(ws.map(toWorkspace));
+      // Keep the current workspace if it still exists; otherwise fall back to first.
+      setActiveWorkspaceId((cur) => (cur && ws.some((w) => w.id === cur) ? cur : ws[0].id));
+    } catch (e) {
+      setBackendError(messageOf(e));
+    }
+  }, [setBackendError, user.name]);
+  const loadedWorkspaces = useRef(false);
   useEffect(() => {
-    let cancelled = false;
-    (async () => {
-      try {
-        const ws = await api.listWorkspaces();
-        if (cancelled) return;
-        setBackendError(null);
-        setWorkspaces(ws.map((w) => ({ id: w.id, name: w.name, emoji: w.emoji, starred: w.starred })));
-        // Keep the restored workspace if it still exists; otherwise fall back to first.
-        setActiveWorkspaceId((cur) => (cur && ws.some((w) => w.id === cur) ? cur : ws[0]?.id ?? null));
-      } catch (e) {
-        if (!cancelled) setBackendError(messageOf(e));
-      }
-    })();
-    return () => { cancelled = true; };
-  }, []);
+    if (loadedWorkspaces.current) return; // React runs effects twice in development
+    loadedWorkspaces.current = true;
+    void refreshWorkspaces();
+  }, [refreshWorkspaces]);
 
   // -------- When active workspace changes: load its threads + documents ------
   useEffect(() => {
@@ -395,8 +409,7 @@ export function MindvaultProvider({ children }: { children: ReactNode }) {
     (async () => {
       try {
         const w = await api.createWorkspace({ name: trimmed });
-        const ws: Workspace = { id: w.id, name: w.name, emoji: w.emoji };
-        setWorkspaces((prev) => [...prev, ws]);
+        setWorkspaces((prev) => [...prev, toWorkspace(w)]);
         // Switch to it; the workspace effect loads its (empty) docs and
         // auto-creates a first thread.
         setActiveWorkspaceId(w.id);
@@ -431,7 +444,10 @@ export function MindvaultProvider({ children }: { children: ReactNode }) {
         setActiveThreadId(null);
         return next ? next.id : null;
       });
-      api.deleteWorkspace(id).catch((e) => setBackendError(messageOf(e)));
+      api.deleteWorkspace(id).catch(async (e) => {
+        await refreshWorkspaces();
+        setBackendError(messageOf(e));
+      });
     },
     [workspaces],
   );
@@ -602,12 +618,16 @@ export function MindvaultProvider({ children }: { children: ReactNode }) {
   const deleteDocument = useCallback((id: string) => {
     // Optimistic removal from the list.
     setDocuments((prev) => prev.filter((d) => d.id !== id));
-    api.deleteDocument(id).catch((e) => setBackendError(messageOf(e)));
-  }, []);
+    api.deleteDocument(id).catch((e) => {
+      setBackendError(messageOf(e));
+      void refreshDocumentsRef.current();
+    });
+  }, [setBackendError]);
 
   // Refresh the document list for the active workspace (e.g. after an inline
   // attachment is saved to the vault at send time, so it appears without a
   // manual page refresh). Polls briefly since ingest finishes asynchronously.
+  const refreshDocumentsRef = useRef<() => Promise<void>>(async () => {});
   const refreshDocuments = useCallback(async () => {
     const wsId = activeWorkspaceId;
     if (!wsId) return;
@@ -621,6 +641,7 @@ export function MindvaultProvider({ children }: { children: ReactNode }) {
       })));
     } catch { /* ignore */ }
   }, [activeWorkspaceId]);
+  refreshDocumentsRef.current = refreshDocuments;
 
   // While any document here is still being processed, keep the list current. Covers files
   // saved from a chat attachment and uploads already running when the page was refreshed.
@@ -918,6 +939,7 @@ export function MindvaultProvider({ children }: { children: ReactNode }) {
         enqueueFiles,
         deleteDocument,
         refreshDocuments,
+        refreshWorkspaces,
         moveDocument,
         moveDocuments,
         deleteDocuments,
@@ -950,6 +972,10 @@ export function MindvaultProvider({ children }: { children: ReactNode }) {
 // ============================================================================
 // Helpers
 // ============================================================================
+
+function toWorkspace(w: api.ApiWorkspace): Workspace {
+  return { id: w.id, name: w.name, emoji: w.emoji, starred: w.starred, myRole: w.myRole };
+}
 
 function toThread(t: api.ApiThread): Thread {
   return {

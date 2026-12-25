@@ -4,6 +4,7 @@ import { Loader2, Sparkles } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import { PasswordForm } from "@/components/PasswordForm";
 import * as api from "@/lib/api/mindvault";
 
 type State =
@@ -11,6 +12,7 @@ type State =
   | { step: "unreachable"; reason: string }
   | { step: "setup" }
   | { step: "sign-in" }
+  | { step: "new-password" }
   | { step: "in"; user: api.Account };
 
 const AccountContext = createContext<{ user: api.Account; signOut: () => Promise<void> } | null>(null);
@@ -20,6 +22,20 @@ export function useAccount() {
   if (!ctx) throw new Error("useAccount must be used inside AccountGate");
   return ctx;
 }
+
+/** For pages only an admin can use. The backend checks this too. */
+export function AdminOnly({ children }: { children: ReactNode }) {
+  if (useAccount().user.role === "admin") return <>{children}</>;
+  return (
+    <div className="mx-auto max-w-3xl px-8 py-10">
+      <h1 className="text-xl font-semibold">Only an admin can open this page</h1>
+      <p className="mt-2 text-sm text-muted-foreground">Ask an admin if something here needs changing.</p>
+    </div>
+  );
+}
+
+const enter = (user: api.Account): State =>
+  user.must_change_password ? { step: "new-password" } : { step: "in", user };
 
 /**
  * Shows the app only to someone who is signed in. This is for convenience, not protection:
@@ -34,7 +50,7 @@ export function AccountGate({ children }: { children: ReactNode }) {
     setState({ step: "loading" });
     try {
       const me = await api.getMe();
-      setState(me.user ? { step: "in", user: me.user } : { step: me.needsSetup ? "setup" : "sign-in" });
+      setState(me.user ? enter(me.user) : { step: me.needsSetup ? "setup" : "sign-in" });
     } catch (e) {
       setState({ step: "unreachable", reason: e instanceof Error ? e.message : String(e) });
     }
@@ -48,7 +64,7 @@ export function AccountGate({ children }: { children: ReactNode }) {
   useEffect(() => {
     const onSignedOut = () => {
       queryClient.clear();
-      setState((s) => (s.step === "in" ? { step: "sign-in" } : s));
+      setState((s) => (s.step === "in" || s.step === "new-password" ? { step: "sign-in" } : s));
     };
     window.addEventListener(api.SIGNED_OUT_EVENT, onSignedOut);
     return () => window.removeEventListener(api.SIGNED_OUT_EVENT, onSignedOut);
@@ -95,8 +111,20 @@ export function AccountGate({ children }: { children: ReactNode }) {
           <AccountForm
             key={state.step}
             first={state.step === "setup"}
-            onDone={(user) => setState({ step: "in", user })}
+            onDone={(user) => setState(enter(user))}
           />
+        )}
+        {state.step === "new-password" && (
+          <>
+            <h1 className="text-xl font-semibold">Choose your own password</h1>
+            <p className="mb-5 mt-2 text-sm text-muted-foreground">
+              The one from your admin works only until you do this.
+            </p>
+            <PasswordForm oneTime onDone={(user) => setState(enter(user))} />
+            <Button variant="ghost" className="mt-2 w-full" onClick={() => void signOut()}>
+              Sign out
+            </Button>
+          </>
         )}
       </div>
     </main>

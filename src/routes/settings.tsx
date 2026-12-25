@@ -5,6 +5,7 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import * as api from "@/lib/api/mindvault";
 import type { ApiSettings, SettingsPatch } from "@/lib/api/mindvault";
+import { AdminOnly } from "@/components/AccountGate";
 import { useMindvault } from "@/context/MindvaultContext";
 
 export const Route = createFileRoute("/settings")({
@@ -16,7 +17,11 @@ export const Route = createFileRoute("/settings")({
       { property: "og:description", content: "Tune your private knowledge OS." },
     ],
   }),
-  component: SettingsPage,
+  component: () => (
+    <AdminOnly>
+      <SettingsPage />
+    </AdminOnly>
+  ),
 });
 
 type Provider = "CLOUD" | "LOCAL";
@@ -222,6 +227,7 @@ function SettingsPage() {
 
       const updated = await api.updateSettings(patch);
       setSettings(updated);
+      window.dispatchEvent(new Event("mindvault:settings-changed"));
       setInitialEmbProvider(embProvider);
       setApiKey("");
       setCerebrasKey("");

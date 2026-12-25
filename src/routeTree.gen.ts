@@ -12,6 +12,7 @@ import { Route as rootRouteImport } from './routes/__root'
 import { Route as VaultRouteImport } from './routes/vault'
 import { Route as TimelineRouteImport } from './routes/timeline'
 import { Route as SettingsRouteImport } from './routes/settings'
+import { Route as PeopleRouteImport } from './routes/people'
 import { Route as LedgerRouteImport } from './routes/ledger'
 import { Route as KnowledgeRouteImport } from './routes/knowledge'
 import { Route as AnalyticsRouteImport } from './routes/analytics'
@@ -30,6 +31,11 @@ const TimelineRoute = TimelineRouteImport.update({
 const SettingsRoute = SettingsRouteImport.update({
   id: '/settings',
   path: '/settings',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const PeopleRoute = PeopleRouteImport.update({
+  id: '/people',
+  path: '/people',
   getParentRoute: () => rootRouteImport,
 } as any)
 const LedgerRoute = LedgerRouteImport.update({
@@ -58,6 +64,7 @@ export interface FileRoutesByFullPath {
   '/analytics': typeof AnalyticsRoute
   '/knowledge': typeof KnowledgeRoute
   '/ledger': typeof LedgerRoute
+  '/people': typeof PeopleRoute
   '/settings': typeof SettingsRoute
   '/timeline': typeof TimelineRoute
   '/vault': typeof VaultRoute
@@ -67,6 +74,7 @@ export interface FileRoutesByTo {
   '/analytics': typeof AnalyticsRoute
   '/knowledge': typeof KnowledgeRoute
   '/ledger': typeof LedgerRoute
+  '/people': typeof PeopleRoute
   '/settings': typeof SettingsRoute
   '/timeline': typeof TimelineRoute
   '/vault': typeof VaultRoute
@@ -77,6 +85,7 @@ export interface FileRoutesById {
   '/analytics': typeof AnalyticsRoute
   '/knowledge': typeof KnowledgeRoute
   '/ledger': typeof LedgerRoute
+  '/people': typeof PeopleRoute
   '/settings': typeof SettingsRoute
   '/timeline': typeof TimelineRoute
   '/vault': typeof VaultRoute
@@ -88,6 +97,7 @@ export interface FileRouteTypes {
     | '/analytics'
     | '/knowledge'
     | '/ledger'
+    | '/people'
     | '/settings'
     | '/timeline'
     | '/vault'
@@ -97,6 +107,7 @@ export interface FileRouteTypes {
     | '/analytics'
     | '/knowledge'
     | '/ledger'
+    | '/people'
     | '/settings'
     | '/timeline'
     | '/vault'
@@ -106,6 +117,7 @@ export interface FileRouteTypes {
     | '/analytics'
     | '/knowledge'
     | '/ledger'
+    | '/people'
     | '/settings'
     | '/timeline'
     | '/vault'
@@ -116,6 +128,7 @@ export interface RootRouteChildren {
   AnalyticsRoute: typeof AnalyticsRoute
   KnowledgeRoute: typeof KnowledgeRoute
   LedgerRoute: typeof LedgerRoute
+  PeopleRoute: typeof PeopleRoute
   SettingsRoute: typeof SettingsRoute
   TimelineRoute: typeof TimelineRoute
   VaultRoute: typeof VaultRoute
@@ -142,6 +155,13 @@ declare module '@tanstack/react-router' {
       path: '/settings'
       fullPath: '/settings'
       preLoaderRoute: typeof SettingsRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/people': {
+      id: '/people'
+      path: '/people'
+      fullPath: '/people'
+      preLoaderRoute: typeof PeopleRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/ledger': {
@@ -180,6 +200,7 @@ const rootRouteChildren: RootRouteChildren = {
   AnalyticsRoute: AnalyticsRoute,
   KnowledgeRoute: KnowledgeRoute,
   LedgerRoute: LedgerRoute,
+  PeopleRoute: PeopleRoute,
   SettingsRoute: SettingsRoute,
   TimelineRoute: TimelineRoute,
   VaultRoute: VaultRoute,

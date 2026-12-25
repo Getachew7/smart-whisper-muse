@@ -49,6 +49,7 @@ interface WireWorkspace {
   thread_count: number;
   document_count: number;
   starred: boolean;
+  my_role: MemberRole;
 }
 
 interface WireThread {
@@ -107,6 +108,8 @@ export interface ApiWorkspace {
   threadCount: number;
   documentCount: number;
   starred: boolean;
+  /** What you may do here. An owner may also manage it. */
+  myRole: MemberRole;
 }
 
 export interface ApiThread {
@@ -173,6 +176,7 @@ const mapWorkspace = (w: WireWorkspace): ApiWorkspace => ({
   threadCount: w.thread_count,
   documentCount: w.document_count,
   starred: w.starred,
+  myRole: w.my_role,
 });
 
 const mapThread = (t: WireThread): ApiThread => ({
@@ -269,6 +273,8 @@ export interface Account {
   email: string;
   name: string;
   role: "admin" | "member";
+  /** Still has the one-time password from an admin; the backend refuses everything else. */
+  must_change_password: boolean;
 }
 
 export const getMe = async (): Promise<{ user: Account | null; needsSetup: boolean }> => {
@@ -285,9 +291,78 @@ export const signIn = (email: string, password: string) =>
 export const createFirstAccount = (input: { name: string; email: string; password: string }) =>
   enter("/api/auth/setup", input);
 
+export const changePassword = (current: string, next: string) =>
+  enter("/api/auth/password", { current, new: next });
+
 export const signOut = async (): Promise<void> => {
   await http("/api/auth/logout", { method: "POST" });
 };
+
+// ---------------------------------------------------------------------------
+// People (admins), and who belongs to a workspace (its owners and admins)
+// ---------------------------------------------------------------------------
+
+export type MemberRole = "owner" | "member";
+
+export interface Person extends Account {
+  active: boolean;
+  last_sign_in: string | null;
+}
+
+export interface WorkspaceMembers {
+  members: { id: string; name: string; email: string; active: boolean; role: MemberRole }[];
+  others: { id: string; name: string; email: string }[];
+}
+
+export interface WorkspaceOverview {
+  id: string;
+  name: string;
+  document_count: number;
+  members: { id: string; name: string; email: string; role: MemberRole }[];
+}
+
+export interface ActivityEntry {
+  id: number;
+  at: string;
+  who: string;
+  action: string;
+  workspace: string;
+  detail: string;
+}
+
+export const listPeople = () => http<Person[]>("/api/admin/people");
+
+export const addPerson = (input: { name: string; email: string; role: Account["role"] }) =>
+  http<{ person: Person; one_time_password: string }>("/api/admin/people", {
+    method: "POST",
+    body: JSON.stringify(input),
+  });
+
+export const updatePerson = (id: string, patch: { role?: Account["role"]; active?: boolean }) =>
+  http<Person>(`/api/admin/people/${id}`, { method: "PATCH", body: JSON.stringify(patch) });
+
+export const resetPassword = async (id: string): Promise<string> =>
+  (await http<{ one_time_password: string }>(`/api/admin/people/${id}/password`, { method: "POST" }))
+    .one_time_password;
+
+export const listAllWorkspaces = () => http<WorkspaceOverview[]>("/api/admin/workspaces");
+
+export const listActivity = (before?: number) =>
+  http<{ entries: ActivityEntry[]; more: boolean }>(
+    `/api/admin/activity${before ? `?before=${before}` : ""}`,
+  );
+
+export const listMembers = (workspaceId: string) =>
+  http<WorkspaceMembers>(`/api/workspaces/${workspaceId}/members`);
+
+export const setMember = (workspaceId: string, userId: string, role: MemberRole) =>
+  http<WorkspaceMembers>(`/api/workspaces/${workspaceId}/members/${userId}`, {
+    method: "PUT",
+    body: JSON.stringify({ role }),
+  });
+
+export const removeMember = (workspaceId: string, userId: string) =>
+  http<WorkspaceMembers>(`/api/workspaces/${workspaceId}/members/${userId}`, { method: "DELETE" });
 
 // ---------------------------------------------------------------------------
 // Workspaces
@@ -786,6 +861,18 @@ export interface SettingsPatch {
 
 export const getSettings = async (): Promise<ApiSettings> =>
   mapSettings(await http<WireSettings>("/api/settings"));
+
+export interface ModelInfo {
+  provider: string;
+  model: string;
+  /** Outside services that get questions, document text or recordings. Empty = none. */
+  sendsTo: string[];
+}
+
+export const getModelInfo = async (): Promise<ModelInfo> => {
+  const r = await http<{ provider_name: string; model: string; sends_to: string[] }>("/api/health");
+  return { provider: r.provider_name, model: r.model, sendsTo: r.sends_to };
+};
 
 /** Human-readable label for the active LLM provider (for the header status). */
 export function llmLabel(s: ApiSettings): { provider: string; detail: string; model: string; isLocal: boolean } {

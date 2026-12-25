@@ -520,7 +520,7 @@ function AnalyticsPage() {
               <StatTile icon={MessageSquare} label="Answers" value={fmtNum(data.totalAnswers)} sub={`${fmtNum(workspaceThreads.length)} conversation${workspaceThreads.length === 1 ? "" : "s"}`} delay={0.02} />
               <StatTile icon={Database} label="Documents" value={fmtNum(data.documentCount)} sub={`${fmtNum(m.indexedDocs)} fully indexed`} delay={0.06} />
               <StatTile icon={Layers} label="Passages" value={fmtNum(m.totalPassages)} sub="embedded & searchable" delay={0.1} />
-              <StatTile icon={HardDrive} label="Vault size" value={fmtBytes(m.totalStorage)} sub="retained on your machine" delay={0.14} />
+              <StatTile icon={HardDrive} label="Vault size" value={fmtBytes(m.totalStorage)} sub="kept on the MindVault server" delay={0.14} />
             </div>
 
             {/* ---------- RAG Triad (the diagnostic split) ----------------- */}
@@ -823,7 +823,7 @@ function AnalyticsPage() {
             </div>
 
             <div className="pt-1 text-center text-[10px] uppercase tracking-[0.18em] text-muted-foreground/50">
-              {activeWorkspace.name} · Local · Private · Grounded in your vault
+              {activeWorkspace.name} · Grounded in your vault
             </div>
           </div>
         )}

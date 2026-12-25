@@ -12,6 +12,7 @@ import {
   MessagesSquare,
   FileText,
   Search,
+  Users,
 } from "lucide-react";
 import {
   CommandDialog,
@@ -24,6 +25,7 @@ import {
 } from "@/components/ui/command";
 import { useMindvault } from "@/context/MindvaultContext";
 import { DocReader, OpenDoc } from "@/components/DocReader";
+import { useAccount } from "@/components/AccountGate";
 
 const ROUTES = [
   { label: "Chat", to: "/", icon: MessageSquare },
@@ -32,11 +34,13 @@ const ROUTES = [
   { label: "Timeline", to: "/timeline", icon: History },
   { label: "Documents Vault", to: "/vault", icon: FolderUp },
   { label: "Analytics", to: "/analytics", icon: BarChart3 },
-  { label: "Settings", to: "/settings", icon: Settings },
+  { label: "People", to: "/people", icon: Users, adminOnly: true },
+  { label: "Settings", to: "/settings", icon: Settings, adminOnly: true },
 ] as const;
 
 export function CommandPalette() {
   const navigate = useNavigate();
+  const { user } = useAccount();
   const {
     workspaces,
     threads,
@@ -81,7 +85,7 @@ export function CommandPalette() {
           <CommandEmpty>No matches.</CommandEmpty>
 
           <CommandGroup heading="Go to">
-            {ROUTES.map((r) => (
+            {ROUTES.filter((r) => !("adminOnly" in r) || user.role === "admin").map((r) => (
               <CommandItem
                 key={r.to}
                 value={`page ${r.label}`}

@@ -16,7 +16,7 @@ import { CommandPalette, CommandTrigger } from "@/components/CommandPalette";
 import { UploadVault } from "@/components/UploadVault";
 import { AccountGate } from "@/components/AccountGate";
 import { MindvaultProvider, useMindvault } from "@/context/MindvaultContext";
-import * as api from "@/lib/api/mindvault";
+import { useModelInfo } from "@/hooks/use-model-info";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { Toaster } from "@/components/ui/sonner";
 import { cn } from "@/lib/utils";
@@ -146,34 +146,12 @@ function ThemeToggle() {
 }
 
 function LlmStatus() {
-  const [label, setLabel] = useState<{ provider: string; detail: string } | null>(null);
-  useEffect(() => {
-    let cancelled = false;
-    const load = () => {
-      api
-        .getSettings()
-        .then((s) => {
-          if (!cancelled) setLabel(api.llmLabel(s));
-        })
-        .catch(() => {
-          /* leave the pill hidden if settings can't be read */
-        });
-    };
-    load();
-    // Re-fetch when the provider is switched elsewhere (e.g. the composer
-    // switcher) so the header stays in sync without a page refresh.
-    const onChange = () => load();
-    window.addEventListener("mindvault:settings-changed", onChange);
-    return () => {
-      cancelled = true;
-      window.removeEventListener("mindvault:settings-changed", onChange);
-    };
-  }, []);
-  if (!label) return null;
+  const info = useModelInfo();
+  if (!info) return null;
   return (
     <div className="flex items-center gap-2 text-[11px] text-muted-foreground">
       <span className="h-1.5 w-1.5 rounded-full bg-source-foreground animate-pulse" />
-      {label.provider} · {label.detail}
+      {info.provider} · {info.model}
     </div>
   );
 }
