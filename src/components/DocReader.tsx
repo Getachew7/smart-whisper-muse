@@ -3,6 +3,7 @@ import { motion, AnimatePresence } from "framer-motion";
 import { X, BookOpen, Loader2, AlertCircle, ChevronUp, ChevronDown, Search, Download } from "lucide-react";
 import * as api from "@/lib/api/mindvault";
 import { safeHtml } from "@/lib/safe-html";
+import { readSheets, type SheetView } from "@/lib/sheet-view";
 import { buildHighlightRegex, HighlightedText } from "@/lib/highlight";
 import { cn } from "@/lib/utils";
 
@@ -31,7 +32,10 @@ const READER_WIDTH_KEY = "mv-reader-width";
 // analysis tool — query_table handles big aggregations). Download gets everything.
 const XLSX_MAX_ROWS = 1000;
 const MV_TABLE_CSS =
-  ".mv-csv{border-collapse:collapse;width:100%}.mv-csv th,.mv-csv td{border:1px solid var(--border);padding:5px 9px;text-align:left;vertical-align:top;white-space:nowrap}.mv-csv th{background:var(--surface);font-weight:600;position:sticky;top:0}.mv-csv tr:nth-child(even) td{background:color-mix(in srgb,var(--surface) 50%,transparent)}";
+  ".mv-csv{border-collapse:collapse;width:100%}.mv-csv th,.mv-csv td{border:1px solid var(--border);padding:5px 9px;text-align:left;vertical-align:top;white-space:nowrap}.mv-csv th{background:var(--surface);font-weight:600;position:sticky;top:0}.mv-csv tr:nth-child(even) td{background:color-mix(in srgb,var(--surface) 50%,transparent)}" +
+  // Sheet cells: as wide as their text up to a limit, then wrap, so one long sentence can't push
+  // the other columns off the screen. A merged cell uses the width of the columns it covers.
+  ".mv-sheet th,.mv-sheet td{white-space:pre-line}.mv-sheet th{position:static}.mv-sheet .mv-cell{width:max-content;max-width:20rem;overflow-wrap:anywhere}";
 
 // How a file's retained original should be rendered, derived from its extension.
 // "textlike" (txt/pptx/unknown) keeps the indexed-text view and just offers a
@@ -176,8 +180,7 @@ export function DocReader({ doc, onClose }: { doc: OpenDoc | null; onClose: () =
     pdfUrl?: string;
     docxHtml?: string; // from mammoth (.docx) or marked (.md), always through safeHtml
     csvRows?: string[][];
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    xlsxSheets?: { name: string; rows: any[][] }[];
+    xlsxSheets?: SheetView[];
     reason?: "no-original" | "render-failed";
     detail?: string; // error detail shown in the fallback note when render fails
   }>({ status: "loading" });
@@ -443,15 +446,7 @@ export function DocReader({ doc, onClose }: { doc: OpenDoc | null; onClose: () =
           if (!XLSX || typeof XLSX.read !== "function") {
             throw new Error("xlsx library did not load (try: npm install xlsx)");
           }
-          const wb = XLSX.read(buf, { type: "array" });
-          const sheets = (wb.SheetNames as string[]).map((name) => ({
-            name,
-            rows: XLSX.utils.sheet_to_json(wb.Sheets[name], {
-              header: 1,
-              defval: "",
-              blankrows: false,
-            }) as unknown[][],
-          }));
+          const sheets = readSheets(XLSX, buf);
           if (cancelled) return;
           if (!sheets.length) {
             setOrig({ status: "none", reason: "render-failed", detail: "no sheets found" });
@@ -905,9 +900,8 @@ export function DocReader({ doc, onClose }: { doc: OpenDoc | null; onClose: () =
               const sheets = orig.xlsxSheets!;
               const idx = Math.min(activeSheet, sheets.length - 1);
               const rows = sheets[idx]?.rows ?? [];
-              const header = (rows[0] ?? []) as unknown[];
-              const body = rows.slice(1, 1 + XLSX_MAX_ROWS);
-              const extra = rows.length - 1 - body.length;
+              const shown = rows.slice(0, XLSX_MAX_ROWS);
+              const extra = rows.length - shown.length;
               return (
                 <div>
                   <style>{MV_TABLE_CSS}</style>
@@ -931,20 +925,18 @@ export function DocReader({ doc, onClose }: { doc: OpenDoc | null; onClose: () =
                     </div>
                   )}
                   <div className="overflow-x-auto text-[13px]">
-                    <table className="mv-csv">
-                      <thead>
-                        <tr>
-                          {header.map((h, i) => (
-                            <th key={i}>{h == null ? "" : String(h)}</th>
-                          ))}
-                        </tr>
-                      </thead>
+                    <table className="mv-csv mv-sheet">
                       <tbody>
-                        {body.map((r, ri) => (
+                        {shown.map((r, ri) => (
                           <tr key={ri}>
-                            {((r ?? []) as unknown[]).map((c, ci) => (
-                              <td key={ci}>{c == null ? "" : String(c)}</td>
-                            ))}
+                            {r.map((c, ci) => {
+                              const Tag = ri === 0 ? "th" : "td";
+                              return (
+                                <Tag key={ci} colSpan={c.colSpan} rowSpan={c.rowSpan}>
+                                  {c.colSpan > 1 ? c.text : <div className="mv-cell">{c.text}</div>}
+                                </Tag>
+                              );
+                            })}
                           </tr>
                         ))}
                       </tbody>
@@ -953,7 +945,7 @@ export function DocReader({ doc, onClose }: { doc: OpenDoc | null; onClose: () =
                   {extra > 0 && (
                     <p className="mt-2 text-[11px] text-muted-foreground">
                       Showing the first {XLSX_MAX_ROWS.toLocaleString()} of{" "}
-                      {(rows.length - 1).toLocaleString()} rows on this sheet. Download the file for
+                      {rows.length.toLocaleString()} rows on this sheet. Download the file for
                       everything.
                     </p>
                   )}
