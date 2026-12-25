@@ -275,10 +275,10 @@ function MessageBlock({
           <HoverReveal>
             <div
               className="mt-1.5 inline-flex items-center gap-1.5 text-[11px] text-muted-foreground"
-              title="This answer didn't cite any of your documents — verify it independently."
+              title="This answer didn't use any of your documents or attached files — verify it independently."
             >
               <ShieldAlert className="h-3 w-3 shrink-0" />
-              Not grounded in your vault
+              Not based on your documents
             </div>
           </HoverReveal>
         )}
@@ -305,11 +305,13 @@ function SourceList({
 
   return (
     <div className="flex flex-wrap justify-end gap-1.5 min-w-0 max-w-[60%]">
-      {visible.map((s) => {
-        const Icon = sourceIcon(s.kind);
+      {visible.map((s, n) => {
+        // No id: a file attached to the message, not a document in the vault.
+        const attached = !s.id;
+        const Icon = attached ? Paperclip : sourceIcon(s.kind);
         const count = s.references ?? 0;
         return (
-          <Popover key={s.id}>
+          <Popover key={s.id || `attached-${n}`}>
             <PopoverTrigger asChild>
               <button
                 className={cn(
@@ -317,7 +319,9 @@ function SourceList({
                   s.readInFull ? "border-source-foreground/15" : "border-dashed border-source-foreground/30",
                 )}
                 title={
-                  s.readInFull
+                  attached
+                    ? `Attached to your message${s.readInFull ? "" : ", only partly read"} — ${s.name}`
+                    : s.readInFull
                     ? `Read in full — ${s.name}`
                     : `Found via search, not read in full — ${s.name}`
                 }
@@ -326,7 +330,7 @@ function SourceList({
                 <span className="truncate max-w-[160px]">{s.name}</span>
                 {s.readInFull ? (
                   count > 0 && <span className="text-source-foreground/60">· {count}</span>
-                ) : (
+                ) : attached ? null : (
                   <Search className="h-2.5 w-2.5 text-source-foreground/50 shrink-0" />
                 )}
               </button>
@@ -340,6 +344,10 @@ function SourceList({
                 {s.readInFull ? (
                   <span className="shrink-0 rounded-full bg-source text-source-foreground text-[10.5px] px-2 py-0.5">
                     read in full
+                  </span>
+                ) : attached ? (
+                  <span className="shrink-0 rounded-full bg-source text-source-foreground text-[10.5px] px-2 py-0.5">
+                    partly read
                   </span>
                 ) : (
                   <span className="shrink-0 inline-flex items-center gap-1 rounded-full bg-source text-source-foreground text-[10.5px] px-2 py-0.5">
@@ -357,6 +365,13 @@ function SourceList({
                       <HighlightedText text={c.text} re={highlight} />
                     </p>
                   ))
+                ) : attached ? (
+                  <p className="text-[12px] leading-[1.55] text-muted-foreground">
+                    You attached this file to your message.{" "}
+                    {s.readInFull
+                      ? "The AI was given all of its text."
+                      : "It was too long for the AI, which was given only the first part."}
+                  </p>
                 ) : s.readInFull ? (
                   <p className="text-[12px] leading-[1.55] text-muted-foreground">
                     The agent read this document in full
@@ -366,7 +381,7 @@ function SourceList({
                   <p className="text-[12px] text-muted-foreground">No passage preview available for this source.</p>
                 )}
               </div>
-              {onOpenDocument && (
+              {onOpenDocument && !attached && (
                 <div className="border-t border-border bg-surface px-3 py-2">
                   <button
                     type="button"
