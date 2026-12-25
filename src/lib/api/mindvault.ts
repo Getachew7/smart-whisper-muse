@@ -748,6 +748,7 @@ export interface ApiSettings {
   deepgramDiarize: boolean;
   ingestSummaryEnabled: boolean;
   readScansEnabled: boolean;
+  backup: { enabled: boolean; time: string; keep: string; folder: string };
   hasDeepgramKey: boolean;
   deepgramKeyHint: string;
   ollamaBaseUrl: string;
@@ -784,6 +785,10 @@ interface WireSettings {
   deepgram_diarize: boolean;
   ingest_summary_enabled: boolean;
   read_scans_enabled?: boolean;
+  backup_enabled: boolean;
+  backup_time: string;
+  backup_keep: number;
+  backup_folder: string;
   has_deepgram_key: boolean;
   deepgram_key_hint: string;
   ollama_base_url: string;
@@ -820,6 +825,12 @@ const mapSettings = (s: WireSettings): ApiSettings => ({
   deepgramDiarize: s.deepgram_diarize,
   ingestSummaryEnabled: s.ingest_summary_enabled,
   readScansEnabled: s.read_scans_enabled ?? true,
+  backup: {
+    enabled: s.backup_enabled,
+    time: s.backup_time,
+    keep: String(s.backup_keep),
+    folder: s.backup_folder,
+  },
   hasDeepgramKey: s.has_deepgram_key,
   deepgramKeyHint: s.deepgram_key_hint,
   ollamaBaseUrl: s.ollama_base_url,
@@ -852,6 +863,10 @@ export interface SettingsPatch {
   deepgram_diarize?: boolean;
   ingest_summary_enabled?: boolean;
   read_scans_enabled?: boolean;
+  backup_enabled?: boolean;
+  backup_time?: string;
+  backup_keep?: number;
+  backup_folder?: string;
   deepgram_api_key?: string;
   cloud_transcription_model?: string;
   ollama_base_url?: string;
@@ -906,6 +921,22 @@ export const updateSettings = async (patch: SettingsPatch): Promise<ApiSettings>
       body: JSON.stringify(patch),
     }),
   );
+
+export interface BackupStatus {
+  running: boolean;
+  error: string;
+  note: string;
+  folder: string;
+  count: number;
+  last: string | null;
+  last_size: number;
+  next: string | null;
+}
+
+export const getBackupStatus = (): Promise<BackupStatus> => http<BackupStatus>("/api/settings/backup");
+
+/** Starts a backup; follow it with getBackupStatus. */
+export const backUpNow = (): Promise<BackupStatus> => http<BackupStatus>("/api/settings/backup", { method: "POST" });
 
 export const reembedWorkspace = async (
   workspaceId: string,

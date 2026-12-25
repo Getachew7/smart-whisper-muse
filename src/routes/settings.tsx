@@ -6,6 +6,7 @@ import { Label } from "@/components/ui/label";
 import * as api from "@/lib/api/mindvault";
 import type { ApiSettings, SettingsPatch } from "@/lib/api/mindvault";
 import { AdminOnly } from "@/components/AccountGate";
+import { BackupSettings, type BackupValues } from "@/components/BackupSettings";
 import { useMindvault } from "@/context/MindvaultContext";
 
 export const Route = createFileRoute("/settings")({
@@ -141,6 +142,8 @@ function SettingsPage() {
   const [deepgramDiarize, setDeepgramDiarize] = useState(true);
   const [ingestSummary, setIngestSummary] = useState(false);
   const [readScans, setReadScans] = useState(true);
+  const [backup, setBackup] = useState<BackupValues>({ enabled: true, time: "13:00", keep: "14", folder: "" });
+  const [saveError, setSaveError] = useState<string | null>(null);
   const [ollamaUrl, setOllamaUrl] = useState("");
   const [apiKey, setApiKey] = useState(""); // blank = leave unchanged
 
@@ -186,6 +189,7 @@ function SettingsPage() {
         setDeepgramDiarize(s.deepgramDiarize);
         setIngestSummary(s.ingestSummaryEnabled);
         setReadScans(s.readScansEnabled);
+        setBackup(s.backup);
         setOllamaUrl(s.ollamaBaseUrl);
       } catch (e) {
         setLoadError(e instanceof Error ? e.message : String(e));
@@ -198,6 +202,7 @@ function SettingsPage() {
   const onSave = async () => {
     setSaving(true);
     setSaved(false);
+    setSaveError(null);
     try {
       const patch: SettingsPatch = {
         llm_provider: llmProvider,
@@ -216,6 +221,10 @@ function SettingsPage() {
         deepgram_diarize: deepgramDiarize,
         ingest_summary_enabled: ingestSummary,
         read_scans_enabled: readScans,
+        backup_enabled: backup.enabled,
+        backup_time: backup.time,
+        backup_keep: Number(backup.keep) || 0,
+        backup_folder: backup.folder,
         ...(groqKey.trim() ? { groq_api_key: groqKey.trim() } : {}),
         ...(deepgramKey.trim() ? { deepgram_api_key: deepgramKey.trim() } : {}),
         ...(ctxNum(cloudCtx) ? { cloud_context_chars: ctxNum(cloudCtx) } : {}),
@@ -230,6 +239,7 @@ function SettingsPage() {
 
       const updated = await api.updateSettings(patch);
       setSettings(updated);
+      setBackup(updated.backup);
       window.dispatchEvent(new Event("mindvault:settings-changed"));
       setInitialEmbProvider(embProvider);
       setApiKey("");
@@ -238,7 +248,7 @@ function SettingsPage() {
       setSaved(true);
       setTimeout(() => setSaved(false), 2500);
     } catch (e) {
-      setReembedMsg(e instanceof Error ? e.message : String(e));
+      setSaveError(e instanceof Error ? e.message : String(e));
     } finally {
       setSaving(false);
     }
@@ -530,6 +540,8 @@ function SettingsPage() {
           </Row>
         </section>
 
+        <BackupSettings values={backup} saved={settings.backup} onChange={setBackup} />
+
         <div className="mt-6 flex items-center gap-3">
           <button
             type="button"
@@ -540,7 +552,11 @@ function SettingsPage() {
             {saving ? <Loader2 className="h-4 w-4 animate-spin" /> : saved ? <Check className="h-4 w-4" /> : <Save className="h-4 w-4" />}
             {saved ? "Saved" : "Save changes"}
           </button>
-          <span className="text-xs text-muted-foreground">Applies to your next chat or upload.</span>
+          {saveError ? (
+            <span role="alert" className="min-w-0 break-words text-xs text-destructive">Not saved. {saveError}</span>
+          ) : (
+            <span className="text-xs text-muted-foreground">Applies to your next chat or upload.</span>
+          )}
         </div>
       </div>
     </div>
