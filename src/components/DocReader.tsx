@@ -5,20 +5,22 @@ import * as api from "@/lib/api/mindvault";
 import { safeHtml } from "@/lib/safe-html";
 import { readSheets, type SheetView } from "@/lib/sheet-view";
 import { buildHighlightRegex, HighlightedText } from "@/lib/highlight";
+import { findPassages, prepare, type Passage, type Target } from "@/lib/cite";
+import { MARK_CSS, markPassages, scrollToRange, type Marks } from "@/lib/mark-passages";
+import { PdfPages } from "@/components/PdfPages";
 import { cn } from "@/lib/utils";
 
 export interface OpenDoc {
   documentId: string;
   filename: string;
-  /** The cited passages to scroll to / mark (chunk-level). Empty for read-in-full sources. */
+  /** Text quoted from the document: marked, and scrolled to. */
   targets?: string[];
-  /** Exact cited chunk_index values (preferred over text matching when present). */
-  targetIndexes?: number[];
+  /** What the answer says about it, to find the closest passage when nothing is quoted. */
+  about?: string[];
   /** The user's question, for term highlighting. */
   query?: string;
 }
 
-const norm = (s: string) => s.replace(/\s+/g, " ").trim();
 const escapeRegExp = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 
 // Drag-to-resize bounds for the reader panel (desktop). Width persists in
@@ -113,7 +115,6 @@ const DOCX_CSS = `
 .docx-render img { max-width: 100%; height: auto; }
 .docx-render strong { font-weight: 600; }
 .docx-render em { font-style: italic; }
-.docx-render .mv-cited-block { background-color: var(--source); border-left: 2px solid var(--source-foreground); padding-left: 8px; margin-left: -10px; border-radius: 2px; }
 `;
 
 // Renders text with find-in-document matches highlighted. Matches are numbered
@@ -166,11 +167,13 @@ export function DocReader({ doc, onClose }: { doc: OpenDoc | null; onClose: () =
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [reloadKey, setReloadKey] = useState(0);
-  const [activeTarget, setActiveTarget] = useState(0); // index into matchedIdxs
+  // Cited passages in the view on screen, and the one scrolled to.
+  const [cited, setCited] = useState<{ count: number; approx: boolean } | null>(null);
+  const [activeTarget, setActiveTarget] = useState(0);
+  const marks = useRef<Marks | null>(null);
   const [find, setFind] = useState("");
   const [activeMatch, setActiveMatch] = useState(0); // global find-match index
   const cache = useRef<Map<string, api.DocText>>(new Map());
-  const chunkRefs = useRef<Map<number, HTMLDivElement | null>>(new Map());
   const scrollRef = useRef<HTMLDivElement | null>(null);
   const activeMatchRef = useRef<HTMLElement | null>(null);
 
@@ -187,17 +190,17 @@ export function DocReader({ doc, onClose }: { doc: OpenDoc | null; onClose: () =
   const [hasOriginal, setHasOriginal] = useState(false);
   const [activeSheet, setActiveSheet] = useState(0); // selected xlsx sheet
   const pdfUrlRef = useRef<string | null>(null);
-  const docxRef = useRef<HTMLDivElement | null>(null);
+  // A PDF opened at a citation is drawn page by page; the browser's viewer can't be marked.
+  const [pdfView, setPdfView] = useState<"finding" | "marked" | "plain">("finding");
   const origKind = useMemo<OrigKind>(
     () => (doc ? origKindFromName(doc.filename) : "textlike"),
     [doc?.filename],
   );
-  // Citation opens carry cited passages. We now render the real original for
-  // docx/pdf even then (verification deserves the true source): docx highlights
-  // the cited paragraph in-place; pdf shows a cited-excerpt banner since its
-  // viewer can't be marked. Documents with no retained original still fall back
-  // to the chunk view, which keeps its own cited-passage highlight.
-  const hasCitation = (doc?.targets?.length ?? 0) > 0 || (doc?.targetIndexes?.length ?? 0) > 0;
+  const target = useMemo<Target>(
+    () => ({ targets: doc?.targets ?? [], about: doc?.about ?? [] }),
+    [doc],
+  );
+  const hasCitation = target.targets.length + target.about.length > 0;
   const willRenderOriginal =
     origKind === "image" ||
     origKind === "audio" ||
@@ -212,9 +215,12 @@ export function DocReader({ doc, onClose }: { doc: OpenDoc | null; onClose: () =
   // chunk text below as a transcript; image/pdf/docx replace it entirely. Declared
   // up here (above the effects) so effect dependency arrays can reference it
   // without a temporal-dead-zone error.
+  // The same object each time: with a new one React writes the document again, losing the marks.
+  const docxBody = useMemo(() => ({ __html: orig.docxHtml ?? "" }), [orig.docxHtml]);
   const showOriginal = orig.status === "ready" && willRenderOriginal;
   const isMedia = origKind === "audio" || origKind === "video";
-  const showChunks = !showOriginal || isMedia;
+  // Text read from a picture can't be marked in the picture, so a citation shows it below.
+  const showChunks = !showOriginal || isMedia || (origKind === "image" && hasCitation);
   const rawUrl = doc ? api.rawDocumentUrl(doc.documentId) : "";
 
   const open = !!doc;
@@ -498,43 +504,37 @@ export function DocReader({ doc, onClose }: { doc: OpenDoc | null; onClose: () =
     [],
   );
 
-  // On a citation open of a rendered .docx, highlight the cited paragraph(s) in
-  // place and scroll to the first. Matches by normalized-text containment (the
-  // cited chunk spans one or more rendered blocks), tolerating whitespace and
-  // markup differences between the extractor and mammoth. No match → the doc
-  // still shows, just without an in-place mark.
-  useEffect(() => {
-    if ((origKind !== "docx" && origKind !== "markdown") || !showOriginal) return;
-    const container = docxRef.current;
-    if (!container) return;
-    container.querySelectorAll(".mv-cited-block").forEach((el) => el.classList.remove("mv-cited-block"));
-    const tgts = (doc?.targets ?? [])
-      .map((t) => norm(t.replace(/…+/g, " ")))
-      .filter((t) => t.length >= 12);
-    if (!tgts.length) return;
-    const blocks = Array.from(
-      container.querySelectorAll("p, li, td, th, h1, h2, h3, h4, h5, h6, blockquote"),
-    );
-    let first: Element | null = null;
-    for (const b of blocks) {
-      const bt = norm(b.textContent || "");
-      if (bt.length < 12) continue;
-      if (tgts.some((t) => t.includes(bt) || bt.includes(t))) {
-        b.classList.add("mv-cited-block");
-        if (!first) first = b;
-      }
-    }
-    if (first) {
-      const el = first;
-      window.setTimeout(() => el.scrollIntoView({ block: "center", behavior: "auto" }), 60);
-    }
-  }, [origKind, showOriginal, orig.docxHtml, doc?.documentId]);
+  // Which sheets of a workbook hold the cited passages, best first, and the rows to show: only
+  // XLSX_MAX_ROWS are drawn, so in a longer sheet the window moves to the passage.
+  const sheetHits = useMemo(() => {
+    const hits = new Map<number, Passage[]>();
+    if (!orig.xlsxSheets || !hasCitation) return hits;
+    orig.xlsxSheets.forEach((s, i) => {
+      const found = findPassages(prepare(s.rows.map((r) => r.map((c) => c.text).join(" "))), target);
+      if (found.length) hits.set(i, found);
+    });
+    const best = (ps: Passage[]) => Math.max(...ps.map((p) => p.score));
+    const literal = [...hits].filter(([, ps]) => best(ps) === 1);
+    const keep = literal.length ? literal : [...hits].sort((a, b) => best(b[1]) - best(a[1])).slice(0, 1);
+    const count = (ps: Passage[]) => ps.filter((p) => !p.approx).length;
+    return new Map(keep.sort((a, b) => count(b[1]) - count(a[1])));
+  }, [orig.xlsxSheets, target, hasCitation]);
+  const firstHit = (i: number) => sheetHits.get(i)?.[0]?.units[0] ?? 0;
+  const rowsFrom = (i: number) =>
+    firstHit(i) >= XLSX_MAX_ROWS ? firstHit(i) - Math.floor(XLSX_MAX_ROWS / 2) : 0;
 
-  // Reset the active cited passage when the opened document changes.
+  useEffect(() => {
+    setActiveSheet([...sheetHits.keys()][0] ?? 0);
+  }, [sheetHits]);
+
+  // Each opening starts afresh, also when the same document is opened at another passage.
   useEffect(() => {
     setActiveTarget(0);
-    setActiveSheet(0);
-  }, [doc?.documentId]);
+    setCited(null);
+    setPdfView(hasCitation ? "finding" : "plain");
+    setFind("");
+    if (scrollRef.current) scrollRef.current.scrollTop = 0;
+  }, [doc]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // Esc closes; lock body scroll while the panel is open.
   useEffect(() => {
@@ -551,38 +551,7 @@ export function DocReader({ doc, onClose }: { doc: OpenDoc | null; onClose: () =
     };
   }, [open, onClose]);
 
-  // Locate each cited passage: our popover passages are normalized prefixes of
-  // the full chunks, so collapse whitespace on both sides and prefix/substring
-  // match. Collect the matching chunk indices (deduped, ascending).
   const chunks = data?.chunks ?? [];
-  const targets = doc?.targets ?? [];
-  const targetIndexes = doc?.targetIndexes ?? [];
-  // matchedIdxs are chunk_index VALUES (not array positions) so they line up
-  // with chunkRefs and the per-chunk `chunkIndex`. Prefer exact indices from
-  // retrieval; fall back to matching the cited passage text (old data).
-  const matchedIdxs: number[] = (() => {
-    if (!chunks.length) return [];
-    if (targetIndexes.length) {
-      const want = new Set(targetIndexes);
-      return chunks.map((c) => c.chunkIndex).filter((ci) => want.has(ci)).sort((a, b) => a - b);
-    }
-    if (!targets.length) return [];
-    const found = new Set<number>();
-    for (const t of targets) {
-      const tn = norm(t.replace(/…+$/, ""));
-      if (!tn) continue;
-      const hit = chunks.find((c) => {
-        const n = norm(c.text);
-        return n.startsWith(tn) || n.includes(tn);
-      });
-      if (hit) found.add(hit.chunkIndex);
-    }
-    return Array.from(found).sort((a, b) => a - b);
-  })();
-  const matchedSet = new Set(matchedIdxs);
-  const noMatch = (targets.length > 0 || targetIndexes.length > 0) && matchedIdxs.length === 0;
-  const activeChunkIdx =
-    matchedIdxs.length > 0 ? matchedIdxs[Math.min(activeTarget, matchedIdxs.length - 1)] : -1;
   const highlight = buildHighlightRegex(doc?.query);
 
   // Chunkers overlap adjacent chunks (the tail of one repeats at the head of
@@ -619,19 +588,40 @@ export function DocReader({ doc, onClose }: { doc: OpenDoc | null; onClose: () =
   const totalFinds = findCounts.reduce((a, b) => a + b, 0);
   const findStartIndex = (i: number) => findCounts.slice(0, i).reduce((a, b) => a + b, 0);
 
-  // Bring the active cited passage into view (on load, and on prev/next).
+  // What is on screen is complete: the original, or the extracted text if there is none.
+  const settled = showOriginal
+    ? (origKind !== "pdf" || pdfView !== "finding") && (!showChunks || !!data)
+    : orig.status === "none" && !!data;
+
+  // Mark the cited passages in whatever is shown, and go to the first.
   useEffect(() => {
-    if (!data) return;
-    const t = window.setTimeout(() => {
-      const el = activeChunkIdx >= 0 ? chunkRefs.current.get(activeChunkIdx) : null;
-      if (el) {
-        el.scrollIntoView({ block: "center", behavior: "auto" });
-      } else if (scrollRef.current) {
-        scrollRef.current.scrollTop = 0;
+    marks.current?.clear();
+    marks.current = null;
+    if (!open || !settled || !hasCitation || find.trim()) return;
+    if (showOriginal && origKind === "pdf" && pdfView === "plain") return setCited({ count: 0, approx: false });
+    if (showOriginal && origKind === "xlsx" && sheetHits.size && !sheetHits.has(activeSheet)) return;
+    const timer = window.setTimeout(() => {
+      const root = scrollRef.current;
+      if (!root) return;
+      const inPdf = showOriginal && origKind === "pdf";
+      const m = markPassages(root, target, (el) => {
+        if (!inPdf) return el.closest("[data-line], tr, p, li, h1, h2, h3, h4, h5, h6, blockquote, pre, dt, dd");
+        const span = el.closest<HTMLElement>(".textLayer > span, .textLayer > .markedContent span");
+        return span && `${[...root.querySelectorAll(".mv-pdf-page")].indexOf(span.closest(".mv-pdf-page")!)}:${span.style.top}`;
+      });
+      marks.current = m;
+      setCited({ count: m.ranges.length, approx: m.approx });
+      setActiveTarget(0);
+      if (m.ranges[0]) {
+        m.setActive(0);
+        scrollToRange(root, m.ranges[0]);
       }
-    }, 60);
-    return () => window.clearTimeout(t);
-  }, [data, activeChunkIdx]);
+    }, 80);
+    return () => window.clearTimeout(timer);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [open, settled, target, showOriginal, showChunks, data, orig, activeSheet, sheetHits, pdfView, find.trim() === ""]);
+
+  useEffect(() => () => marks.current?.clear(), []);
 
   // Reset find position when the query or document changes.
   useEffect(() => {
@@ -647,12 +637,14 @@ export function DocReader({ doc, onClose }: { doc: OpenDoc | null; onClose: () =
     return () => window.clearTimeout(t);
   }, [findTerm, activeMatch, totalFinds]);
 
-  const go = (delta: number) =>
-    setActiveTarget((i) => {
-      const n = matchedIdxs.length;
-      if (n === 0) return 0;
-      return (i + delta + n) % n;
-    });
+  const go = (delta: number) => {
+    const m = marks.current;
+    if (!m?.ranges.length || !scrollRef.current) return;
+    const next = (activeTarget + delta + m.ranges.length) % m.ranges.length;
+    setActiveTarget(next);
+    m.setActive(next);
+    scrollToRange(scrollRef.current, m.ranges[next]);
+  };
 
   const goFind = (delta: number) =>
     setActiveMatch((i) => (totalFinds === 0 ? 0 : (i + delta + totalFinds) % totalFinds));
@@ -739,16 +731,20 @@ export function DocReader({ doc, onClose }: { doc: OpenDoc | null; onClose: () =
                   ? "Loading…"
                   : error
                   ? "Couldn’t load"
-                  : matchedIdxs.length > 0
-                  ? `${matchedIdxs.length} cited passage${matchedIdxs.length === 1 ? "" : "s"}`
+                  : cited?.count
+                  ? cited.approx
+                    ? "Closest match to the answer’s wording"
+                    : `${cited.count} cited passage${cited.count === 1 ? "" : "s"}`
+                  : cited
+                  ? "The cited passage could not be pinpointed in this file"
                   : ""}
               </p>
-              {matchedIdxs.length > 0 && (
+              {!!cited?.count && (
                 <div className="flex items-center gap-1.5">
                   <span className="text-[11px] font-medium text-source-foreground">
-                    Cited {activeTarget + 1} / {matchedIdxs.length}
+                    {cited.approx ? "Match" : "Cited"} {activeTarget + 1} / {cited.count}
                   </span>
-                  {matchedIdxs.length > 1 && (
+                  {cited.count > 1 && (
                     <div className="flex items-center gap-0.5">
                       <button
                         type="button"
@@ -821,6 +817,7 @@ export function DocReader({ doc, onClose }: { doc: OpenDoc | null; onClose: () =
 
           {/* Body */}
           <div ref={scrollRef} className="flex-1 overflow-y-auto px-5 py-4">
+            <style>{MARK_CSS}</style>
             {/* Original still loading (pdf fetch / docx conversion) */}
             {orig.status === "loading" && (
               <div className="flex items-center gap-2 py-10 text-sm text-muted-foreground">
@@ -840,12 +837,31 @@ export function DocReader({ doc, onClose }: { doc: OpenDoc | null; onClose: () =
               />
             )}
 
-            {showOriginal && origKind === "pdf" && hasCitation && (doc?.targets?.length ?? 0) > 0 && (
+            {showOriginal && origKind === "pdf" && hasCitation && pdfView !== "plain" && (
+              <>
+                {pdfView === "marked" && (
+                  <button
+                    type="button"
+                    onClick={() => setPdfView("plain")}
+                    className="mb-3 text-[11px] text-muted-foreground underline decoration-dotted underline-offset-2 hover:text-foreground"
+                  >
+                    Open in the PDF viewer (zoom, print)
+                  </button>
+                )}
+                <PdfPages
+                  url={rawUrl}
+                  target={target}
+                  onReady={(found) => setPdfView(found ? "marked" : "plain")}
+                />
+              </>
+            )}
+
+            {showOriginal && origKind === "pdf" && pdfView === "plain" && target.targets.length > 0 && (
               <div className="mb-3 rounded-md border-l-2 border-source-foreground bg-source/50 px-3 py-2 text-[12px] leading-relaxed text-foreground/90">
                 <div className="mb-0.5 text-[10px] font-medium uppercase tracking-wide text-source-foreground">
                   Cited passage
                 </div>
-                {(doc?.targets ?? []).slice(0, 2).map((t, i) => (
+                {target.targets.slice(0, 2).map((t, i) => (
                   <p key={i} className={i > 0 ? "mt-1.5" : ""}>
                     “{t.length > 220 ? `${t.slice(0, 220).trim()}…` : t}”
                   </p>
@@ -853,7 +869,7 @@ export function DocReader({ doc, onClose }: { doc: OpenDoc | null; onClose: () =
               </div>
             )}
 
-            {showOriginal && origKind === "pdf" && (
+            {showOriginal && origKind === "pdf" && pdfView === "plain" && (
               <iframe
                 src={rawUrl}
                 title={doc?.filename ?? "PDF"}
@@ -865,15 +881,14 @@ export function DocReader({ doc, onClose }: { doc: OpenDoc | null; onClose: () =
               <>
                 <style>{DOCX_CSS}</style>
                 <div
-                  ref={docxRef}
                   className="docx-render"
-                  dangerouslySetInnerHTML={{ __html: orig.docxHtml ?? "" }}
+                  dangerouslySetInnerHTML={docxBody}
                 />
               </>
             )}
 
             {showOriginal && origKind === "csv" && orig.csvRows && orig.csvRows.length > 0 && (
-              <div className="overflow-x-auto text-[13px]">
+              <div data-wide className="overflow-x-auto text-[13px]">
                 <style>{`.mv-csv{border-collapse:collapse;width:100%}.mv-csv th,.mv-csv td{border:1px solid var(--border);padding:5px 9px;text-align:left;vertical-align:top;white-space:nowrap}.mv-csv th{background:var(--surface);font-weight:600;position:sticky;top:0}.mv-csv tr:nth-child(even) td{background:color-mix(in srgb,var(--surface) 50%,transparent)}`}</style>
                 <table className="mv-csv">
                   <thead>
@@ -900,7 +915,8 @@ export function DocReader({ doc, onClose }: { doc: OpenDoc | null; onClose: () =
               const sheets = orig.xlsxSheets!;
               const idx = Math.min(activeSheet, sheets.length - 1);
               const rows = sheets[idx]?.rows ?? [];
-              const shown = rows.slice(0, XLSX_MAX_ROWS);
+              const from = rowsFrom(idx);
+              const shown = rows.slice(from, from + XLSX_MAX_ROWS);
               const extra = rows.length - shown.length;
               return (
                 <div>
@@ -920,17 +936,20 @@ export function DocReader({ doc, onClose }: { doc: OpenDoc | null; onClose: () =
                           )}
                         >
                           {s.name || `Sheet ${i + 1}`}
+                          {sheetHits.has(i) && (
+                            <span title="Has a cited passage" className="ml-1.5 inline-block h-1.5 w-1.5 rounded-full bg-[rgb(234,179,8)] align-middle" />
+                          )}
                         </button>
                       ))}
                     </div>
                   )}
-                  <div className="overflow-x-auto text-[13px]">
+                  <div data-wide className="overflow-x-auto text-[13px]">
                     <table className="mv-csv mv-sheet">
                       <tbody>
                         {shown.map((r, ri) => (
                           <tr key={ri}>
                             {r.map((c, ci) => {
-                              const Tag = ri === 0 ? "th" : "td";
+                              const Tag = from + ri === 0 ? "th" : "td";
                               return (
                                 <Tag key={ci} colSpan={c.colSpan} rowSpan={c.rowSpan}>
                                   {c.colSpan > 1 ? c.text : <div className="mv-cell">{c.text}</div>}
@@ -944,7 +963,7 @@ export function DocReader({ doc, onClose }: { doc: OpenDoc | null; onClose: () =
                   </div>
                   {extra > 0 && (
                     <p className="mt-2 text-[11px] text-muted-foreground">
-                      Showing the first {XLSX_MAX_ROWS.toLocaleString()} of{" "}
+                      Showing {from ? `rows ${(from + 1).toLocaleString()} to ${(from + shown.length).toLocaleString()}` : `the first ${XLSX_MAX_ROWS.toLocaleString()}`} of{" "}
                       {rows.length.toLocaleString()} rows on this sheet. Download the file for
                       everything.
                     </p>
@@ -974,9 +993,9 @@ export function DocReader({ doc, onClose }: { doc: OpenDoc | null; onClose: () =
             )}
 
             {/* Transcript heading above the indexed text for media */}
-            {showOriginal && isMedia && chunks.length > 0 && (
+            {showOriginal && showChunks && chunks.length > 0 && (
               <div className="mb-2 mt-5 text-[11px] font-medium uppercase tracking-wide text-muted-foreground">
-                Transcript
+                {isMedia ? "Transcript" : "Text in this picture"}
               </div>
             )}
 
@@ -1025,45 +1044,32 @@ export function DocReader({ doc, onClose }: { doc: OpenDoc | null; onClose: () =
 
                 {!loading && !error && chunks.length > 0 && (
                   <div className="space-y-3">
-                    {noMatch && (
-                      <p className="rounded-md bg-caution px-3 py-2 text-[11px] text-caution-foreground">
-                        Couldn’t pinpoint the exact cited passage{targets.length > 1 ? "s" : ""} here; the
-                        matching terms are highlighted below.
-                      </p>
-                    )}
                     {chunks.map((c, i) => {
-                      const isCited = matchedSet.has(c.chunkIndex);
-                      const isActive = c.chunkIndex === activeChunkIdx;
+                      let match = findStartIndex(i);
                       return (
                         <div
                           key={c.chunkIndex}
-                          ref={(el) => {
-                            if (isCited) chunkRefs.current.set(c.chunkIndex, el);
-                          }}
-                          className={cn(
-                            "scroll-mt-4 rounded-md px-3 py-2 text-[13.5px] leading-[1.7] text-foreground/90 transition-colors",
-                            isCited && "border-l-2 border-source-foreground bg-source/50",
-                            isActive && "ring-1 ring-source-foreground/50",
-                          )}
+                          className="break-words px-3 py-2 text-[13.5px] leading-[1.7] text-foreground/90"
                         >
-                          {isCited && (
-                            <div className="mb-1 inline-flex items-center gap-1 rounded-sm bg-source-foreground/15 px-1.5 py-0.5 text-[10px] font-medium uppercase tracking-wide text-source-foreground">
-                              Cited passage
-                            </div>
-                          )}
-                          <div className="whitespace-pre-wrap break-words">
-                            {findTerm ? (
-                              <FindMarkedText
-                                text={displayTexts[i] ?? c.text}
-                                term={findTerm}
-                                startIndex={findStartIndex(i)}
-                                activeIndex={activeMatch}
-                                activeRef={activeMatchRef}
-                              />
-                            ) : (
-                              <HighlightedText text={displayTexts[i] ?? c.text} re={highlight} />
-                            )}
-                          </div>
+                          {(displayTexts[i] ?? c.text).split("\n").map((line, k) => {
+                            const startIndex = match;
+                            if (findTerm) match += line.toLowerCase().split(findTerm.toLowerCase()).length - 1;
+                            return (
+                              <div key={k} data-line className="min-h-[1.7em] whitespace-pre-wrap">
+                                {findTerm ? (
+                                  <FindMarkedText
+                                    text={line}
+                                    term={findTerm}
+                                    startIndex={startIndex}
+                                    activeIndex={activeMatch}
+                                    activeRef={activeMatchRef}
+                                  />
+                                ) : (
+                                  <HighlightedText text={line} re={hasCitation && cited?.count !== 0 ? null : highlight} />
+                                )}
+                              </div>
+                            );
+                          })}
                         </div>
                       );
                     })}

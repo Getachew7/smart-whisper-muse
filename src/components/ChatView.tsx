@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, FormEvent, DragEvent, ReactNode } from "react";
+import { useEffect, useMemo, useRef, useState, FormEvent, DragEvent } from "react";
 import { motion, AnimatePresence } from "framer-motion";
 import { ChevronDown, Send, Paperclip, Cpu, Mic, Sparkles, FileText, FileAudio, FileVideo, FileImage, Square, Copy, Check, RotateCcw, X, Pencil, Telescope, Search, BookOpen, ListTree, Loader2, ShieldAlert, ShieldCheck, Download } from "lucide-react";
 import { useMindvault, ChatMessage, FileKind, AgentStep, SourceRef } from "@/context/MindvaultContext";
@@ -16,6 +16,7 @@ import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 import { buildHighlightRegex, HighlightedText } from "@/lib/highlight";
 import { DocReader, OpenDoc } from "@/components/DocReader";
+import { targetAt, targetsOf } from "@/lib/cite";
 import { useAccount } from "@/components/AccountGate";
 import { useModelInfo } from "@/hooks/use-model-info";
 
@@ -90,6 +91,21 @@ function MessageBlock({
 }) {
   const [editing, setEditing] = useState(false);
   const [draft, setDraft] = useState(msg.content);
+  const { documents } = useMindvault();
+  const vault = useMemo(() => vaultFiles(documents), [documents]);
+
+  // File names in the answer open at the point they are cited for.
+  const claims = msg.provenance?.claims;
+  const cites = useMemo(
+    () => ({
+      names: vault.names,
+      open: (name: string, before: string, after: string) => {
+        const id = vault.idOf("", name);
+        if (id) onOpenDocument?.({ documentId: id, filename: name, query, ...targetAt({ content: msg.content, claims }, { id, name }, before, after) });
+      },
+    }),
+    [vault, msg.content, claims, query, onOpenDocument],
+  );
 
   if (msg.role === "user") {
     if (editing) {
@@ -141,10 +157,17 @@ function MessageBlock({
         {msg.attachments && msg.attachments.length > 0 && (
           <div className="flex flex-wrap gap-1.5 mb-1.5 justify-end max-w-[80%]">
             {msg.attachments.map((name, i) => (
-              <span key={`${name}-${i}`} className="flex items-center gap-1.5 rounded-lg border border-border bg-surface px-2 py-1 text-[11.5px] text-muted-foreground">
+              <button
+                key={`${name}-${i}`}
+                type="button"
+                disabled={!vault.idOf("", name)}
+                onClick={() => onOpenDocument?.({ documentId: vault.idOf("", name)!, filename: name })}
+                title={vault.idOf("", name) ? `Open ${name}` : `${name} is not saved in your vault, so it can't be opened`}
+                className="flex items-center gap-1.5 rounded-lg border border-border bg-surface px-2 py-1 text-[11.5px] text-muted-foreground transition-colors enabled:hover:text-foreground enabled:hover:border-foreground/30"
+              >
                 <Paperclip className="h-3 w-3 shrink-0" />
                 <span className="truncate max-w-[180px]">{name}</span>
-              </span>
+              </button>
             ))}
           </div>
         )}
@@ -173,6 +196,8 @@ function MessageBlock({
       </motion.div>
     );
   }
+
+  const quiet = cn("transition-opacity", !isLast && "opacity-60 group-hover:opacity-100 focus-within:opacity-100");
 
   return (
     <motion.div
@@ -218,7 +243,7 @@ function MessageBlock({
           </div>
         ) : (
           <div>
-            <Markdown content={msg.content} />
+            <Markdown content={msg.content} cites={cites} />
             {msg.streaming && (
               <span className="thinking-dots ml-1 align-middle inline-flex">
                 <span /><span /><span />
@@ -227,79 +252,72 @@ function MessageBlock({
           </div>
         )}
 
+        {/* Actions and sources. Always the same height: rows that open under the pointer push the
+            page away from it, which closes them again, and so on. Older answers are only dimmed. */}
         {!msg.streaming && msg.content && (
-          isLast ? (
-            // Active message: show actions + sources immediately (it's the bottom
-            // of the thread, so there's no gap to collapse).
-            <div className="flex items-start justify-between gap-3 pt-1">
-              <MessageActions
-                content={msg.content}
-                canRegenerate={!!isLast && !isStreaming}
-                onRegenerate={onRegenerate}
-              />
-              {msg.sources && msg.sources.length > 0 && (
-                <SourceList sources={msg.sources} query={query} onOpenDocument={onOpenDocument} />
-              )}
-            </div>
-          ) : (
-            // Older messages: collapse to zero height so the thread stays tight,
-            // expand on hover.
-            <HoverReveal>
-              <div className="flex items-start justify-between gap-3 pt-1">
-                <MessageActions
-                  content={msg.content}
-                  canRegenerate={!!isLast && !isStreaming}
-                  onRegenerate={onRegenerate}
-                />
-                {msg.sources && msg.sources.length > 0 && (
-                  <SourceList sources={msg.sources} query={query} onOpenDocument={onOpenDocument} />
-                )}
-              </div>
-            </HoverReveal>
-          )
+          <div className={cn("flex items-start justify-between gap-3 pt-1", quiet)}>
+            <MessageActions
+              content={msg.content}
+              canRegenerate={!!isLast && !isStreaming}
+              onRegenerate={onRegenerate}
+            />
+            {msg.sources && msg.sources.length > 0 ? (
+              <SourceList msg={msg} vault={vault} query={query} onOpenDocument={onOpenDocument} />
+            ) : (
+              <span
+                className="inline-flex items-center gap-1.5 pt-1 text-[11px] text-muted-foreground"
+                title="This answer didn't use any of your documents or attached files — verify it independently."
+              >
+                <ShieldAlert className="h-3 w-3 shrink-0" />
+                Not based on your documents
+              </span>
+            )}
+          </div>
         )}
 
-        {/* Claim-level provenance: each sentence mapped to its supporting passage,
-            unsupported claims flagged. Collapsed to zero height at rest (so it adds
-            no gap) and expanded on hover; focus-within keeps it open once expanded.
-            Present only when the answer made groundable claims (never on a refusal). */}
+        {/* Claim-level provenance: each sentence mapped to its supporting passage, unsupported
+            claims flagged. One line until clicked. */}
         {!msg.streaming && msg.provenance && msg.provenance.claims.length > 0 && (
-          <HoverReveal>
-            <ProvenancePanel provenance={msg.provenance} query={query} onOpenDocument={onOpenDocument} />
-          </HoverReveal>
-        )}
-
-        {/* Verification note: an answer that cited no source isn't grounded in the
-            vault. Collapsed at rest, revealed on hover — informs without crying wolf. */}
-        {!msg.streaming && msg.content && (!msg.sources || msg.sources.length === 0) && (
-          <HoverReveal>
-            <div
-              className="mt-1.5 inline-flex items-center gap-1.5 text-[11px] text-muted-foreground"
-              title="This answer didn't use any of your documents or attached files — verify it independently."
-            >
-              <ShieldAlert className="h-3 w-3 shrink-0" />
-              Not based on your documents
-            </div>
-          </HoverReveal>
+          <div className={quiet}>
+            <ProvenancePanel provenance={msg.provenance} vault={vault} query={query} onOpenDocument={onOpenDocument} />
+          </div>
         )}
       </div>
     </motion.div>
   );
 }
 
+/** Finds the document behind a source: by id, or by name for a file that was attached, or that
+ *  was deleted and uploaded again. */
+interface Vault {
+  names: string[];
+  idOf: (id: string | undefined, name: string) => string | undefined;
+}
+function vaultFiles(documents: { id: string; name: string }[]): Vault {
+  const ids = new Set(documents.map((d) => d.id));
+  const byName = new Map(documents.map((d) => [d.name.toLowerCase(), d.id]));
+  return {
+    names: documents.map((d) => d.name),
+    idOf: (id, name) => (id && (ids.has(id) || !ids.size) ? id : byName.get(name.toLowerCase())),
+  };
+}
+
 /* Source chips: shows a few inline, hides the rest behind a "+N more" toggle. */
 function SourceList({
-  sources,
+  msg,
+  vault,
   query,
   onOpenDocument,
 }: {
-  sources: SourceRef[];
+  msg: ChatMessage;
+  vault: Vault;
   query?: string;
   onOpenDocument?: (d: OpenDoc) => void;
 }) {
   const [expanded, setExpanded] = useState(false);
   const highlight = buildHighlightRegex(query);
   const MAX_INLINE = 3;
+  const sources: SourceRef[] = msg.sources ?? [];
   const overflow = sources.length - MAX_INLINE;
   const visible = expanded ? sources : sources.slice(0, MAX_INLINE);
 
@@ -310,6 +328,13 @@ function SourceList({
         const attached = !s.id;
         const Icon = attached ? Paperclip : sourceIcon(s.kind);
         const count = s.references ?? 0;
+        const id = vault.idOf(s.id, s.name);
+        const target = targetsOf(
+          { content: msg.content, claims: msg.provenance?.claims },
+          { id: s.id, name: s.name, passages: s.chunks?.map((c) => c.text) },
+        );
+        // What the answer took from this file: the lines it was checked against, or what was found.
+        const shown = target.targets.length ? target.targets : (s.chunks ?? []).map((c) => c.text);
         return (
           <Popover key={s.id || `attached-${n}`}>
             <PopoverTrigger asChild>
@@ -355,14 +380,14 @@ function SourceList({
                   </span>
                 )}
               </div>
-              <div className="max-h-72 space-y-2.5 overflow-y-auto px-3 py-2.5">
-                {s.chunks && s.chunks.length > 0 ? (
-                  s.chunks.map((c, i) => (
+              <div className="max-h-[min(18rem,calc(var(--radix-popover-content-available-height)-6rem))] space-y-2.5 overflow-y-auto px-3 py-2.5">
+                {shown.length > 0 ? (
+                  shown.slice(0, 6).map((text, i) => (
                     <p
                       key={i}
                       className="border-l-2 border-source-foreground/30 pl-2.5 text-[12px] leading-[1.55] text-muted-foreground"
                     >
-                      <HighlightedText text={c.text} re={highlight} />
+                      <HighlightedText text={text} re={highlight} />
                     </p>
                   ))
                 ) : attached ? (
@@ -381,25 +406,29 @@ function SourceList({
                   <p className="text-[12px] text-muted-foreground">No passage preview available for this source.</p>
                 )}
               </div>
-              {onOpenDocument && !attached && (
+              {!id && (
+                <p className="border-t border-border bg-surface px-3 py-2 text-[11px] text-muted-foreground">
+                  {attached
+                    ? "This file wasn't saved to your vault, so it can't be opened here."
+                    : "This file is no longer in your vault."}
+                </p>
+              )}
+              {onOpenDocument && id && (
                 <div className="border-t border-border bg-surface px-3 py-2">
                   <button
                     type="button"
                     onClick={() =>
                       onOpenDocument({
-                        documentId: s.id,
+                        documentId: id,
                         filename: s.name,
-                        targets: s.chunks?.map((c) => c.text) ?? [],
-                        targetIndexes: (s.chunks ?? [])
-                          .map((c) => c.chunkIndex)
-                          .filter((n): n is number => typeof n === "number"),
+                        ...target,
                         query,
                       })
                     }
                     className="flex w-full items-center justify-center gap-1.5 rounded-md bg-primary px-2.5 py-1.5 text-[12px] font-medium text-primary-foreground transition-colors hover:bg-primary/90"
                   >
                     <BookOpen className="h-3.5 w-3.5" />
-                    Open full document
+                    {target.targets.length + target.about.length > 0 ? "Open at the cited passage" : "Open full document"}
                   </button>
                 </div>
               )}
@@ -416,18 +445,6 @@ function SourceList({
           {expanded ? "Show less" : `+${overflow} more`}
         </button>
       )}
-    </div>
-  );
-}
-
-/* Wraps a hover-revealed affordance so that, when hidden, it collapses to zero
-   height instead of reserving an empty slot — keeping messages tightly stacked at
-   rest. On hover (or focus-within, once interacted) it expands smoothly into place.
-   Uses the grid-template-rows 0fr→1fr technique for a height transition to auto. */
-function HoverReveal({ children }: { children: ReactNode }) {
-  return (
-    <div className="grid grid-rows-[0fr] transition-[grid-template-rows] duration-200 ease-out group-hover:grid-rows-[1fr] focus-within:grid-rows-[1fr]">
-      <div className="overflow-hidden">{children}</div>
     </div>
   );
 }
@@ -457,10 +474,12 @@ function SlowReplyNote({ progress }: { progress: number }) {
    source-chunk previews. */
 function ProvenancePanel({
   provenance,
+  vault,
   query,
   onOpenDocument,
 }: {
   provenance: { claims: api.ProvenanceClaim[]; summary: api.ProvenanceSummary };
+  vault: Vault;
   query?: string;
   onOpenDocument?: (d: OpenDoc) => void;
 }) {
@@ -528,33 +547,27 @@ function ProvenancePanel({
                 {status !== "not_found" ? (
                   <div className="mt-1.5 space-y-1.5">
                     <div className="flex items-center gap-1.5 text-[11px] text-muted-foreground">
-                      {onOpenDocument && c.source_id ? (
-                        <button
-                          type="button"
-                          onClick={() =>
-                            onOpenDocument({
-                              documentId: c.source_id!,
-                              filename: c.source,
-                              targets: lines,
-                              query,
-                            })
-                          }
-                          title={`Open ${c.source}`}
-                          className="inline-flex min-w-0 items-center gap-1.5 text-source-foreground transition-colors hover:text-source-foreground/70"
-                        >
-                          <FileText className="h-3 w-3 shrink-0" />
-                          <span className="truncate underline-offset-2 hover:underline">
-                            {c.source}
-                          </span>
-                        </button>
-                      ) : (
-                        <>
-                          <FileText className="h-3 w-3 shrink-0 text-source-foreground/70" />
-                          <span className="truncate" title={c.source}>
-                            {c.source}
-                          </span>
-                        </>
-                      )}
+                      <span className="flex min-w-0 flex-col items-start gap-1">
+                        {/* A claim that sums up several documents names them all. */}
+                        {(c.source_id ? [c.source] : c.source.split(", ")).map((name) => {
+                          const id = vault.idOf(c.source_id, name);
+                          return (
+                            <button
+                              key={name}
+                              type="button"
+                              disabled={!id || !onOpenDocument}
+                              onClick={() =>
+                                onOpenDocument?.({ documentId: id!, filename: name, targets: lines, about: [c.claim], query })
+                              }
+                              title={id ? `Open ${name} at this passage` : `${name} is not in your vault, so it can't be opened`}
+                              className="group/open inline-flex max-w-full items-center gap-1.5 text-left text-source-foreground transition-colors enabled:hover:text-source-foreground/70 disabled:text-muted-foreground"
+                            >
+                              <FileText className="h-3 w-3 shrink-0" />
+                              <span className="truncate underline-offset-2 group-enabled/open:group-hover/open:underline">{name}</span>
+                            </button>
+                          );
+                        })}
+                      </span>
                       <span
                         className={cn(
                           "shrink-0",

@@ -20,6 +20,7 @@ import { useMindvault } from "@/context/MindvaultContext";
 import * as api from "@/lib/api/mindvault";
 import type { AnalyticsData } from "@/lib/api/mindvault";
 import { cn } from "@/lib/utils";
+import { DocReader, type OpenDoc } from "@/components/DocReader";
 
 export const Route = createFileRoute("/analytics")({
   head: () => ({
@@ -342,6 +343,7 @@ function SignalBar({ label, value, color }: { label: string; value: number; colo
 function AnalyticsPage() {
   const { activeWorkspace, documents, workspaceThreads } = useMindvault();
   const [data, setData] = useState<AnalyticsData | null>(null);
+  const [openDoc, setOpenDoc] = useState<OpenDoc | null>(null);
   const [loading, setLoading] = useState(true);
   const [err, setErr] = useState<string | null>(null);
 
@@ -768,7 +770,7 @@ function AnalyticsPage() {
                             <span className="flex items-center gap-2 min-w-0 text-[13px]">
                               <span className="w-4 shrink-0 text-center text-[11px] tabular-nums text-muted-foreground/60">{i + 1}</span>
                               <FileText className="h-3.5 w-3.5 shrink-0 text-primary" />
-                              <span className="truncate text-foreground">{d.filename}</span>
+                              <button type="button" onClick={() => setOpenDoc({ documentId: d.documentId, filename: d.filename })} title={`Open ${d.filename}`} className="truncate text-left text-foreground underline-offset-2 hover:underline">{d.filename}</button>
                             </span>
                             <span className="shrink-0 text-[11px] tabular-nums text-muted-foreground">
                               {d.answers} answer{d.answers === 1 ? "" : "s"}
@@ -809,7 +811,7 @@ function AnalyticsPage() {
                         {data.neverCited.slice(0, 8).map((d) => (
                           <div key={d.documentId} className="flex items-center gap-2 text-[12.5px]">
                             <FileText className="h-3.5 w-3.5 shrink-0 text-muted-foreground/60" />
-                            <span className="truncate text-muted-foreground">{d.filename}</span>
+                            <button type="button" onClick={() => setOpenDoc({ documentId: d.documentId, filename: d.filename })} title={`Open ${d.filename}`} className="truncate text-left text-muted-foreground underline-offset-2 hover:text-foreground hover:underline">{d.filename}</button>
                           </div>
                         ))}
                         {data.neverCited.length > 8 && (
@@ -828,6 +830,7 @@ function AnalyticsPage() {
           </div>
         )}
       </div>
+      <DocReader doc={openDoc} onClose={() => setOpenDoc(null)} />
     </div>
   );
 }

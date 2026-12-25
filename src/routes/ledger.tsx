@@ -88,6 +88,7 @@ function LedgerPage() {
       documentId: item.source.documentId,
       filename: item.source.filename,
       targets: item.text ? [item.text] : [],
+      about: item.text ? [item.text] : [],
       query: query.trim() || undefined,
     });
 

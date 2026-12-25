@@ -1,4 +1,4 @@
-import React from "react";
+import React, { createContext, useContext, useMemo } from "react";
 
 /**
  * A small, dependency-free Markdown renderer tuned for the kind of output
@@ -49,6 +49,60 @@ function delatex(text: string): string {
   );
 }
 
+/* ---- file names in an answer: click to open the file at what it is cited for ---- */
+export interface Cites {
+  /** Names of the files that can be opened. */
+  names: string[];
+  /** `before` and `after` are the text around the name, which say what it is cited for. */
+  open: (name: string, before: string, after: string) => void;
+}
+type Here = Cites & { find: RegExp | null };
+const CiteContext = createContext<Here | null>(null);
+
+/** One file name. Its surroundings are read from the block it is in when it is clicked. */
+function CiteButton({ name }: { name: string }) {
+  const cites = useContext(CiteContext);
+  const click = (e: React.MouseEvent<HTMLButtonElement>) => {
+    const me = e.currentTarget;
+    const block = me.closest("li, p, tr, blockquote, h1, h2, h3, h4, h5, h6");
+    const range = document.createRange();
+    range.selectNodeContents(block ?? me);
+    range.setEndBefore(me);
+    const before = range.toString();
+    range.selectNodeContents(block ?? me);
+    range.setStartAfter(me);
+    cites?.open(name, before, range.toString());
+  };
+  return (
+    <button
+      type="button"
+      onClick={click}
+      title={`Open ${name} at this point`}
+      className="cursor-pointer break-all rounded-[3px] bg-source/50 px-1 text-left text-[0.88em] text-source-foreground underline decoration-dotted decoration-source-foreground/50 underline-offset-[3px] transition-colors hover:bg-source hover:decoration-solid"
+    >
+      {name}
+    </button>
+  );
+}
+
+/** Plain text, with the file names in it made clickable. */
+function CitedText({ text }: { text: string }) {
+  const find = useContext(CiteContext)?.find;
+  if (!find) return <>{text}</>;
+  return <>{text.split(find).map((part, i) => (i % 2 ? <CiteButton key={i} name={part} /> : part))}</>;
+}
+
+/* A file name in `code` marks becomes a plain clickable name. */
+function CodeText({ text }: { text: string }) {
+  const find = useContext(CiteContext)?.find;
+  if (find && text.trim().split(find).filter(Boolean).length === 1 && find.test(text)) return <CitedText text={text.trim()} />;
+  return (
+    <code className="rounded bg-muted/60 px-1.5 py-0.5 text-[0.85em] font-mono text-foreground/90">
+      {text}
+    </code>
+  );
+}
+
 /* ---- inline formatting: bold / italic / code, applied to a text string ---- */
 function renderInline(text: string, keyBase: string): React.ReactNode[] {
   // Models write <br> inside table cells, where Markdown has no other line break.
@@ -67,14 +121,12 @@ function renderInline(text: string, keyBase: string): React.ReactNode[] {
   let m: RegExpExecArray | null;
   let i = 0;
   while ((m = regex.exec(text)) !== null) {
-    if (m.index > last) nodes.push(text.slice(last, m.index));
+    if (m.index > last) nodes.push(<CitedText key={`${keyBase}-t${i}`} text={text.slice(last, m.index)} />);
     const tok = m[0];
     const key = `${keyBase}-i${i++}`;
     if (tok.startsWith("`")) {
       nodes.push(
-        <code key={key} className="rounded bg-muted/60 px-1.5 py-0.5 text-[0.85em] font-mono text-foreground/90">
-          {tok.slice(1, -1)}
-        </code>,
+        <CodeText key={key} text={tok.slice(1, -1)} />,
       );
     } else if (tok.startsWith("**")) {
       nodes.push(<strong key={key} className="font-semibold text-foreground">{renderInline(tok.slice(2, -2), key)}</strong>);
@@ -85,7 +137,7 @@ function renderInline(text: string, keyBase: string): React.ReactNode[] {
     }
     last = m.index + tok.length;
   }
-  if (last < text.length) nodes.push(text.slice(last));
+  if (last < text.length) nodes.push(<CitedText key={`${keyBase}-end`} text={text.slice(last)} />);
   return nodes;
 }
 
@@ -232,9 +284,20 @@ const HEADING_CLASS: Record<number, string> = {
 // Only when the mark holds a file name, so real 【…】 text in a document is left alone.
 const CITATION_MARK = /\s*【([^】†]+\.[A-Za-z0-9]{2,5})(?:†[^】]*)?】/g;
 
-export function Markdown({ content }: { content: string }) {
+export function Markdown({ content, cites }: { content: string; cites?: Cites }) {
   const blocks = parseBlocks(content.replace(CITATION_MARK, " ($1)"));
+  const here = useMemo<Here | null>(() => {
+    if (!cites) return null;
+    const said = content.toLowerCase();
+    // Longest first, so that "Plan (1).docx" isn't read as "Plan".
+    const names = [...new Set(cites.names)]
+      .filter((n) => n.length > 3 && said.includes(n.toLowerCase()))
+      .sort((a, b) => b.length - a.length)
+      .map((n) => n.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"));
+    return { ...cites, find: names.length ? new RegExp(`(?<![\\w])(${names.join("|")})(?![\\w])`, "i") : null };
+  }, [cites, content]);
   return (
+    <CiteContext.Provider value={here}>
     <div className="break-words text-[15px] leading-[1.75] text-foreground">
       {blocks.map((b, idx) => {
         const key = `b${idx}`;
@@ -302,5 +365,6 @@ export function Markdown({ content }: { content: string }) {
         }
       })}
     </div>
+    </CiteContext.Provider>
   );
 }

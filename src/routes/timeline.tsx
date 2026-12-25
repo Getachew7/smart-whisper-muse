@@ -99,6 +99,7 @@ function TimelinePage() {
       documentId: e.source.documentId,
       filename: e.source.filename,
       targets: e.text ? [e.text] : [],
+      about: e.text ? [e.text] : [],
       query: q || undefined,
     });
 
