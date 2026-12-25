@@ -77,11 +77,11 @@ function renderInline(text: string, keyBase: string): React.ReactNode[] {
         </code>,
       );
     } else if (tok.startsWith("**")) {
-      nodes.push(<strong key={key} className="font-semibold text-foreground">{tok.slice(2, -2)}</strong>);
+      nodes.push(<strong key={key} className="font-semibold text-foreground">{renderInline(tok.slice(2, -2), key)}</strong>);
     } else if (tok.startsWith("*")) {
-      nodes.push(<em key={key}>{tok.slice(1, -1)}</em>);
+      nodes.push(<em key={key}>{renderInline(tok.slice(1, -1), key)}</em>);
     } else if (tok.startsWith("_")) {
-      nodes.push(<em key={key}>{tok.slice(1, -1)}</em>);
+      nodes.push(<em key={key}>{renderInline(tok.slice(1, -1), key)}</em>);
     }
     last = m.index + tok.length;
   }
@@ -235,7 +235,7 @@ const CITATION_MARK = /\s*【([^】†]+\.[A-Za-z0-9]{2,5})(?:†[^】]*)?】/g;
 export function Markdown({ content }: { content: string }) {
   const blocks = parseBlocks(content.replace(CITATION_MARK, " ($1)"));
   return (
-    <div className="text-[15px] leading-[1.75] text-foreground">
+    <div className="break-words text-[15px] leading-[1.75] text-foreground">
       {blocks.map((b, idx) => {
         const key = `b${idx}`;
         switch (b.type) {
