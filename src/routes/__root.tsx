@@ -14,6 +14,7 @@ import { SidebarProvider, SidebarTrigger } from "@/components/ui/sidebar";
 import { AppSidebar } from "@/components/AppSidebar";
 import { CommandPalette, CommandTrigger } from "@/components/CommandPalette";
 import { UploadVault } from "@/components/UploadVault";
+import { AccountGate } from "@/components/AccountGate";
 import { MindvaultProvider, useMindvault } from "@/context/MindvaultContext";
 import * as api from "@/lib/api/mindvault";
 import { TooltipProvider } from "@/components/ui/tooltip";
@@ -183,6 +184,7 @@ function RootComponent() {
   return (
     <QueryClientProvider client={queryClient}>
       <TooltipProvider delayDuration={150}>
+        <AccountGate>
         <MindvaultProvider>
           <Toaster />
           <CommandPalette />
@@ -223,6 +225,7 @@ function RootComponent() {
             </div>
           </SidebarProvider>
         </MindvaultProvider>
+        </AccountGate>
       </TooltipProvider>
     </QueryClientProvider>
   );

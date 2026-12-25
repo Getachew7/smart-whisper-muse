@@ -326,7 +326,7 @@ export function DocReader({ doc, onClose }: { doc: OpenDoc | null; onClose: () =
       // Plain GET — a Range header trips a CORS preflight the API doesn't allow.
       // We only need existence, so cancel the body immediately; the <iframe>
       // then loads /raw directly and the browser renders it inline.
-      fetch(url)
+      api.apiFetch(url)
         .then((r) => {
           try {
             r.body?.cancel();
@@ -351,7 +351,7 @@ export function DocReader({ doc, onClose }: { doc: OpenDoc | null; onClose: () =
 
     if (willRenderOriginal && origKind === "docx") {
       setOrig({ status: "loading" });
-      fetch(url)
+      api.apiFetch(url)
         .then(async (r) => {
           if (!r.ok) {
             if (!cancelled) setOrig({ status: "none", reason: "no-original" });
@@ -380,7 +380,7 @@ export function DocReader({ doc, onClose }: { doc: OpenDoc | null; onClose: () =
 
     if (willRenderOriginal && origKind === "markdown") {
       setOrig({ status: "loading" });
-      fetch(url)
+      api.apiFetch(url)
         .then(async (r) => {
           if (!r.ok) {
             if (!cancelled) setOrig({ status: "none", reason: "no-original" });
@@ -405,7 +405,7 @@ export function DocReader({ doc, onClose }: { doc: OpenDoc | null; onClose: () =
 
     if (willRenderOriginal && origKind === "csv") {
       setOrig({ status: "loading" });
-      fetch(url)
+      api.apiFetch(url)
         .then(async (r) => {
           if (!r.ok) {
             if (!cancelled) setOrig({ status: "none", reason: "no-original" });
@@ -426,7 +426,7 @@ export function DocReader({ doc, onClose }: { doc: OpenDoc | null; onClose: () =
 
     if (willRenderOriginal && origKind === "xlsx") {
       setOrig({ status: "loading" });
-      fetch(url)
+      api.apiFetch(url)
         .then(async (r) => {
           if (!r.ok) {
             if (!cancelled) setOrig({ status: "none", reason: "no-original" });
@@ -473,7 +473,7 @@ export function DocReader({ doc, onClose }: { doc: OpenDoc | null; onClose: () =
     // textlike, or a citation open of pdf/docx → indexed-text view; check whether
     // an original exists to decide the download button (plain GET, body cancelled).
     setOrig({ status: "none" });
-    fetch(url)
+    api.apiFetch(url)
       .then((r) => {
         try {
           r.body?.cancel();

@@ -228,11 +228,21 @@ const mapDocument = (d: WireDocument): ApiDocument => ({
 });
 
 // ---------------------------------------------------------------------------
-// Low-level fetch helper
+// Low-level fetch helpers
 // ---------------------------------------------------------------------------
 
+export const SIGNED_OUT_EVENT = "mindvault:signed-out";
+
+/** Use this for every request to the backend: it sends the sign-in cookie, and returns the
+ *  app to the sign-in screen when the backend says the session is over. */
+export async function apiFetch(url: string, init?: RequestInit): Promise<Response> {
+  const res = await fetch(url, { credentials: "include", ...init });
+  if (res.status === 401) window.dispatchEvent(new Event(SIGNED_OUT_EVENT));
+  return res;
+}
+
 async function http<T>(path: string, init?: RequestInit): Promise<T> {
-  const res = await fetch(`${API_URL}${path}`, {
+  const res = await apiFetch(`${API_URL}${path}`, {
     headers: { "Content-Type": "application/json", ...(init?.headers ?? {}) },
     ...init,
   });
@@ -249,6 +259,35 @@ async function http<T>(path: string, init?: RequestInit): Promise<T> {
   // Some endpoints (DELETE) return a small JSON; all our endpoints return JSON.
   return res.json() as Promise<T>;
 }
+
+// ---------------------------------------------------------------------------
+// Account
+// ---------------------------------------------------------------------------
+
+export interface Account {
+  id: string;
+  email: string;
+  name: string;
+  role: "admin" | "member";
+}
+
+export const getMe = async (): Promise<{ user: Account | null; needsSetup: boolean }> => {
+  const r = await http<{ user: Account | null; needs_setup: boolean }>("/api/auth/me");
+  return { user: r.user, needsSetup: r.needs_setup };
+};
+
+const enter = async (path: string, body: object): Promise<Account> =>
+  (await http<{ user: Account }>(path, { method: "POST", body: JSON.stringify(body) })).user;
+
+export const signIn = (email: string, password: string) =>
+  enter("/api/auth/login", { email, password });
+
+export const createFirstAccount = (input: { name: string; email: string; password: string }) =>
+  enter("/api/auth/setup", input);
+
+export const signOut = async (): Promise<void> => {
+  await http("/api/auth/logout", { method: "POST" });
+};
 
 // ---------------------------------------------------------------------------
 // Workspaces
@@ -511,7 +550,7 @@ export const getTimeline = async (workspaceId: string, q: string): Promise<Timel
 export const getDocumentStatus = async (
   documentId: string,
 ): Promise<{ id: string; status: string; chunkCount: number } | { notFound: true }> => {
-  const res = await fetch(`${API_URL}/api/documents/${documentId}/status`);
+  const res = await apiFetch(`${API_URL}/api/documents/${documentId}/status`);
   if (res.status === 404) return { notFound: true };
   if (!res.ok) throw new Error(`${res.status} ${res.statusText}`);
   const r = (await res.json()) as { id: string; status: string; chunk_count: number };
@@ -592,7 +631,7 @@ export const uploadDocument = async (
   const form = new FormData();
   form.append("file", file);
   form.append("workspace_id", workspaceId);
-  const res = await fetch(`${API_URL}/api/upload`, { method: "POST", body: form });
+  const res = await apiFetch(`${API_URL}/api/upload`, { method: "POST", body: form });
   if (!res.ok) {
     let detail = `${res.status} ${res.statusText}`;
     try {
@@ -844,7 +883,7 @@ export interface InlineAttachment {
 export async function extractInline(file: File): Promise<InlineAttachment> {
   const form = new FormData();
   form.append("file", file);
-  const res = await fetch(`${API_URL}/api/chat/extract-inline`, {
+  const res = await apiFetch(`${API_URL}/api/chat/extract-inline`, {
     method: "POST",
     body: form,
   });
@@ -870,7 +909,7 @@ export async function saveDocumentFromText(
   form.append("text", text);
   form.append("kind", kind);
   if (originalRef) form.append("original_ref", originalRef);
-  const res = await fetch(`${API_URL}/api/documents/from-text`, { method: "POST", body: form });
+  const res = await apiFetch(`${API_URL}/api/documents/from-text`, { method: "POST", body: form });
   if (!res.ok) throw new Error(`Save failed: ${res.status}`);
   return res.json();
 }
@@ -880,7 +919,7 @@ export async function* streamChat(
   message: string,
   opts?: { topK?: number; signal?: AbortSignal; agentic?: boolean; deepSynthesis?: boolean; inlineAttachments?: InlineAttachment[] },
 ): AsyncGenerator<ChatEvent> {
-  const res = await fetch(`${API_URL}/api/chat`, {
+  const res = await apiFetch(`${API_URL}/api/chat`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({

@@ -17,9 +17,11 @@ import {
   Trash2,
   Search,
   Star,
+  LogOut,
   X,
 } from "lucide-react";
 import { motion, AnimatePresence } from "framer-motion";
+import { toast } from "sonner";
 import {
   Sidebar,
   SidebarContent,
@@ -52,6 +54,49 @@ import {
 } from "@/components/ui/alert-dialog";
 import { cn } from "@/lib/utils";
 import { useMindvault, Thread } from "@/context/MindvaultContext";
+import { useAccount } from "@/components/AccountGate";
+
+/** Who is signed in, with a menu to sign out. */
+function AccountMenu({ compact = false }: { compact?: boolean }) {
+  const { user, signOut } = useAccount();
+  const words = user.name.trim().split(/\s+/);
+  const initials = (words[0][0] + (words.length > 1 ? words[words.length - 1][0] : "")).toUpperCase();
+  return (
+    <DropdownMenu>
+      <DropdownMenuTrigger asChild>
+        <button
+          type="button"
+          aria-label={`Account: ${user.name}`}
+          className={cn(
+            "flex items-center gap-2.5 rounded-lg text-left",
+            compact ? "mx-auto" : "-m-1 w-[calc(100%+0.5rem)] p-1 transition hover:bg-sidebar-accent",
+          )}
+        >
+          <span className="h-8 w-8 shrink-0 rounded-full bg-surface-hover border border-border flex items-center justify-center text-xs font-semibold text-foreground">
+            {initials}
+          </span>
+          {!compact && (
+            <>
+              <span className="min-w-0 flex-1">
+                <span className="block text-sm font-medium truncate">{user.name}</span>
+                <span className="block text-[11px] text-muted-foreground truncate">{user.email}</span>
+              </span>
+              <ChevronsUpDown className="h-3.5 w-3.5 text-muted-foreground shrink-0" />
+            </>
+          )}
+        </button>
+      </DropdownMenuTrigger>
+      <DropdownMenuContent align="start" side="top" className="w-56">
+        <DropdownMenuItem
+          className="gap-2"
+          onClick={() => signOut().catch((e) => toast.error(`Could not sign out: ${(e as Error).message}`))}
+        >
+          <LogOut className="h-3.5 w-3.5" /> Sign out
+        </DropdownMenuItem>
+      </DropdownMenuContent>
+    </DropdownMenu>
+  );
+}
 
 const navItems = [
   { title: "Chat", url: "/", icon: MessageSquare },
@@ -486,15 +531,7 @@ export function AppSidebar() {
       <SidebarFooter className="p-3">
         {!collapsed ? (
           <div className="rounded-xl border border-sidebar-border bg-sidebar-accent/40 p-3">
-            <div className="flex items-center gap-2.5">
-              <div className="h-8 w-8 rounded-full bg-surface-hover border border-border flex items-center justify-center text-xs font-semibold text-foreground">
-                AK
-              </div>
-              <div className="min-w-0 flex-1">
-                <div className="text-sm font-medium truncate">Alex Karpov</div>
-                <div className="text-[11px] text-muted-foreground truncate">alex@mindvault.ai</div>
-              </div>
-            </div>
+            <AccountMenu />
             <div className="mt-3">
               <div className="flex items-center justify-between text-[11px] text-muted-foreground mb-1.5">
                 <span>Storage</span>
@@ -511,9 +548,7 @@ export function AppSidebar() {
             </div>
           </div>
         ) : (
-          <div className="h-8 w-8 rounded-full bg-surface-hover border border-border flex items-center justify-center text-xs font-semibold text-foreground mx-auto">
-            AK
-          </div>
+          <AccountMenu compact />
         )}
       </SidebarFooter>
 
