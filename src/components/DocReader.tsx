@@ -2,6 +2,7 @@ import { ReactNode, useEffect, useMemo, useRef, useState } from "react";
 import { motion, AnimatePresence } from "framer-motion";
 import { X, BookOpen, Loader2, AlertCircle, ChevronUp, ChevronDown, Search, Download } from "lucide-react";
 import * as api from "@/lib/api/mindvault";
+import { safeHtml } from "@/lib/safe-html";
 import { buildHighlightRegex, HighlightedText } from "@/lib/highlight";
 import { cn } from "@/lib/utils";
 
@@ -173,7 +174,7 @@ export function DocReader({ doc, onClose }: { doc: OpenDoc | null; onClose: () =
   const [orig, setOrig] = useState<{
     status: "loading" | "ready" | "none";
     pdfUrl?: string;
-    docxHtml?: string; // rendered HTML — from mammoth (.docx) or marked (.md)
+    docxHtml?: string; // from mammoth (.docx) or marked (.md), always through safeHtml
     csvRows?: string[][];
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     xlsxSheets?: { name: string; rows: any[][] }[];
@@ -367,7 +368,9 @@ export function DocReader({ doc, onClose }: { doc: OpenDoc | null; onClose: () =
             setOrig({ status: "none", reason: "render-failed" });
             return;
           }
-          setOrig({ status: "ready", docxHtml: result.value as string });
+          const docxHtml = await safeHtml(String(result.value));
+          if (cancelled) return;
+          setOrig({ status: "ready", docxHtml });
           setHasOriginal(true);
         })
         .catch(() => {
@@ -390,9 +393,9 @@ export function DocReader({ doc, onClose }: { doc: OpenDoc | null; onClose: () =
           // eslint-disable-next-line @typescript-eslint/no-explicit-any
           const mod: any = await import("marked");
           const marked = mod.marked || mod.default || mod;
-          const html = await marked.parse(text);
+          const docxHtml = await safeHtml(String(await marked.parse(text)));
           if (cancelled) return;
-          setOrig({ status: "ready", docxHtml: String(html) });
+          setOrig({ status: "ready", docxHtml });
           setHasOriginal(true);
         })
         .catch(() => {
