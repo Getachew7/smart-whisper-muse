@@ -133,8 +133,10 @@ interface MindvaultState {
   uploads: UploadItem[];
   enqueueFiles: (files: File[]) => void;
   deleteDocument: (id: string) => void;
-  /** Read a broken document again, from the kept file or from `file`. */
-  repairDocument: (id: string, file?: File) => Promise<void>;
+  /** Read a document again, from the kept file or from `file`. */
+  repairDocument: (id: string, file?: File) => Promise<boolean>;
+  /** The same for several, one after the other, so the AI model's limits are not hit. */
+  readAgain: (ids: string[]) => Promise<void>;
   refreshDocuments: () => Promise<void>;
   refreshWorkspaces: () => Promise<void>;
   moveDocument: (id: string, folder: string | null) => void;
@@ -651,11 +653,31 @@ export function MindvaultProvider({ children }: { children: ReactNode }) {
     try {
       const doc = await api.repairDocument(id, file);
       setDocuments((prev) => prev.map((d) => (d.id === id ? toDocument(doc) : d)));
+      return true;
     } catch (e) {
       toast.error("Could not read the file again", { description: messageOf(e) });
       void refreshDocumentsRef.current();
+      return false;
     }
   }, []);
+
+  const readAgain = useCallback(async (ids: string[]) => {
+    const note = toast.loading("Reading again…");
+    let read = 0;
+    for (const [i, id] of ids.entries()) {
+      if (ids.length > 1) toast.loading(`Reading file ${i + 1} of ${ids.length} again…`, { id: note, description: "Keep this page open until it is done." });
+      try {
+        if (!(await repairDocument(id))) continue;
+        let last = "";
+        await pollUntilDone(id, (status) => { last = status; });
+        if (last !== "error") read += 1;
+      } catch { /* the list shows what is wrong with it */ }
+    }
+    await refreshDocumentsRef.current();
+    const files = (n: number) => (n === 1 ? "1 file" : `${n} files`);
+    if (read === ids.length) toast.success(`Read ${files(read)} again`, { id: note, description: undefined });
+    else toast.error(`${files(ids.length - read)} could not be read again`, { id: note, description: "The list shows the reason." });
+  }, [repairDocument]);
 
   // While any document here is still being processed, keep the list current. Covers files
   // saved from a chat attachment and uploads already running when the page was refreshed.
@@ -953,6 +975,7 @@ export function MindvaultProvider({ children }: { children: ReactNode }) {
         enqueueFiles,
         deleteDocument,
         repairDocument,
+        readAgain,
         refreshDocuments,
         refreshWorkspaces,
         moveDocument,

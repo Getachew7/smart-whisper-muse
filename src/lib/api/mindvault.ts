@@ -721,10 +721,11 @@ export const uploadDocument = async (
   return sendFile(`${API_URL}/api/upload`, form);
 };
 
-/** Read a broken document again, from the kept original or from `file`. Its id stays. */
+/** Read a document again, from the kept original or from `file`. Its id stays. */
 export const repairDocument = async (documentId: string, file?: File): Promise<ApiDocument> => {
   const form = new FormData();
   if (file) form.append("file", file);
+  form.append("again", "true");
   return sendFile(`${API_URL}/api/documents/${documentId}/repair`, form);
 };
 

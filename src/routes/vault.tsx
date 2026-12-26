@@ -204,7 +204,7 @@ function DocRow({ doc, folders, onMove, onNewFolder, onDelete, onRepair, selecta
 }
 
 function VaultPage() {
-  const { documents, deleteDocument, repairDocument, enqueueFiles, moveDocument, moveDocuments, deleteDocuments } = useMindvault();
+  const { documents, deleteDocument, repairDocument, readAgain, enqueueFiles, moveDocument, moveDocuments, deleteDocuments } = useMindvault();
   const { getRootProps, getInputProps, isDragActive } = useDropzone({
     onDrop: (files) => enqueueFiles(files),
     accept: {
@@ -285,6 +285,11 @@ function VaultPage() {
     if (selectedIds.length) moveDocuments(selectedIds, folder);
     exitSelect();
   };
+  const rereadable = documents.filter((d) => selected.has(d.id) && d.hasOriginal);
+  const batchReadAgain = () => {
+    void readAgain(rereadable.map((d) => d.id));
+    exitSelect();
+  };
   const batchDelete = () => {
     if (selectedIds.length) deleteDocuments(selectedIds);
     setConfirmBatchDelete(false);
@@ -314,7 +319,7 @@ function VaultPage() {
   const repairInputRef = useRef<HTMLInputElement>(null);
   const repairTargetRef = useRef<string | null>(null);
   const repair = (d: Document) => {
-    if (d.hasOriginal) return void repairDocument(d.id);
+    if (d.hasOriginal) return void readAgain([d.id]);
     repairTargetRef.current = d.id;
     repairInputRef.current?.click();
   };
@@ -365,7 +370,7 @@ function VaultPage() {
               {repairable.length > 1 && (
                 <button
                   type="button"
-                  onClick={() => repairable.forEach((d) => void repairDocument(d.id))}
+                  onClick={() => void readAgain(repairable.map((d) => d.id))}
                   className="shrink-0 rounded-md border border-border bg-card px-2.5 py-1.5 text-[11px] font-medium hover:border-primary/40 hover:text-primary transition"
                 >
                   Read {repairable.length} files again
@@ -467,6 +472,15 @@ function VaultPage() {
                     </DropdownMenuItem>
                   </DropdownMenuContent>
                 </DropdownMenu>
+                <button
+                  type="button"
+                  disabled={rereadable.length === 0}
+                  onClick={batchReadAgain}
+                  title="Read the kept files again, for example after an update"
+                  className="inline-flex items-center gap-1 rounded-md border border-border bg-surface px-2.5 py-1 text-[11px] font-medium hover:border-primary/40 disabled:opacity-40 disabled:pointer-events-none transition"
+                >
+                  <RotateCcw className="h-3.5 w-3.5" /> Read again
+                </button>
                 <button
                   type="button"
                   disabled={selected.size === 0}
