@@ -6,6 +6,7 @@ import { Popover, PopoverContent, PopoverTrigger, PopoverClose } from "@/compone
 import * as api from "@/lib/api/mindvault";
 import { Accordion, AccordionContent, AccordionItem, AccordionTrigger } from "@/components/ui/accordion";
 import { Markdown } from "@/components/Markdown";
+import { escapeHtml, markdownToHtml } from "@/lib/markdown";
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -1028,7 +1029,7 @@ function ChatTranscript({
 }
 
 export function ChatView() {
-  const { messages, sendMessage, regenerateLast, editMessage, isStreaming, stopStreaming, activeThread, activeThreadId, activeWorkspace, refreshDocuments } = useMindvault();
+  const { messages, sendMessage, regenerateLast, editMessage, isStreaming, stopStreaming, activeThread, activeThreadId, activeWorkspace, refreshDocuments, documents } = useMindvault();
   const [input, setInput] = useState("");
   // Each staged file extracts IMMEDIATELY on attach (in parallel with the user
   // typing), so by Send time the text is usually already there. saveToVault
@@ -1253,6 +1254,14 @@ export function ChatView() {
       .replace(/\s+/g, "-")
       .slice(0, 60) || "conversation";
 
+  // The files under an exported answer: first those it cites, then others that were found for it.
+  const exportSources = (m: (typeof messages)[number]): string[] => {
+    if (m.role === "user" || !m.sources?.length) return [];
+    const cited = numberCitations(m.content, [...documents.map((d) => d.name), ...m.sources.map((s) => s.name)]).files;
+    const said = new Set(cited.map((n) => n.toLowerCase()));
+    return [...cited, ...m.sources.map((s) => s.name).filter((n) => !said.has(n.toLowerCase()))];
+  };
+
   // Export the open conversation as Markdown — just the Q&A, with each answer's
   // cited documents listed only when sources are actually present. Built from the
   // messages already in memory; no backend round-trip.
@@ -1268,14 +1277,8 @@ export function ChatView() {
     ];
     for (const m of real) {
       out.push(m.role === "user" ? "## You" : "## MindVault", "", m.content, "");
-      if (m.role !== "user" && m.sources && m.sources.length > 0) {
-        out.push("**Sources:**");
-        for (const s of m.sources) {
-          const refs = s.references ? ` (${s.references} reference${s.references === 1 ? "" : "s"})` : "";
-          out.push(`- ${s.name}${refs}`);
-        }
-        out.push("");
-      }
+      const sources = exportSources(m);
+      if (sources.length) out.push("**Sources:**", ...sources.map((n) => `- ${n}`), "");
     }
     const blob = new Blob([out.join("\n")], { type: "text/markdown;charset=utf-8" });
     const url = URL.createObjectURL(blob);
@@ -1297,98 +1300,14 @@ export function ChatView() {
     if (real.length === 0) return;
     const title = activeThread?.title ?? "Conversation";
 
-    const esc = (s: string) =>
-      s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
-    const inlineMd = (t: string) =>
-      esc(
-        t
-          .replace(/\$\\rightarrow\$/g, "→")
-          .replace(/\$\\leftarrow\$/g, "←")
-          .replace(/\$\\to\$/g, "→"),
-      )
-        .replace(/`([^`]+)`/g, "<code>$1</code>")
-        .replace(/\*\*([^*]+)\*\*/g, "<strong>$1</strong>")
-        .replace(/\*([^*\n]+)\*/g, "<em>$1</em>")
-        .replace(/_([^_\n]+)_/g, "<em>$1</em>");
-    const splitRow = (line: string) => {
-      let s = line.trim();
-      if (s.startsWith("|")) s = s.slice(1);
-      if (s.endsWith("|")) s = s.slice(0, -1);
-      return s.split("|").map((c) => c.trim());
-    };
-    const isSep = (line: string) =>
-      line.includes("-") && /^\s*\|?[\s:|-]+$/.test(line);
-
-    const mdToHtml = (md: string) => {
-      const lines = md.replace(/\r/g, "").split("\n");
-      const html: string[] = [];
-      let i = 0;
-      const n = lines.length;
-      const blockStart = (l: string, k: number) =>
-        /^\s*(#{1,6}\s|[-*+]\s|\d+\.\s|>|```)/.test(l) ||
-        (l.includes("|") && k + 1 < n && isSep(lines[k + 1]));
-      while (i < n) {
-        const line = lines[i];
-        if (!line.trim()) { i++; continue; }
-        if (line.trim().startsWith("```")) {
-          const code: string[] = [];
-          i++;
-          while (i < n && !lines[i].trim().startsWith("```")) { code.push(lines[i]); i++; }
-          i++;
-          html.push(`<pre><code>${esc(code.join("\n"))}</code></pre>`);
-          continue;
-        }
-        if (line.includes("|") && i + 1 < n && isSep(lines[i + 1])) {
-          const headers = splitRow(line);
-          i += 2;
-          const rows: string[][] = [];
-          while (i < n && lines[i].includes("|") && lines[i].trim()) { rows.push(splitRow(lines[i])); i++; }
-          const thead = `<thead><tr>${headers.map((h) => `<th>${inlineMd(h)}</th>`).join("")}</tr></thead>`;
-          const tbody = `<tbody>${rows
-            .map((r) => `<tr>${r.map((c) => `<td>${inlineMd(c)}</td>`).join("")}</tr>`)
-            .join("")}</tbody>`;
-          html.push(`<table>${thead}${tbody}</table>`);
-          continue;
-        }
-        const h = /^(#{1,6})\s+(.*)$/.exec(line);
-        if (h) { html.push(`<h${h[1].length}>${inlineMd(h[2])}</h${h[1].length}>`); i++; continue; }
-        if (/^\s*(\*{3,}|-{3,}|_{3,})\s*$/.test(line)) { html.push("<hr>"); i++; continue; }
-        if (/^\s*>\s?/.test(line)) {
-          const q: string[] = [];
-          while (i < n && /^\s*>\s?/.test(lines[i])) { q.push(lines[i].replace(/^\s*>\s?/, "")); i++; }
-          html.push(`<blockquote>${inlineMd(q.join(" "))}</blockquote>`);
-          continue;
-        }
-        if (/^\s*[-*+]\s+/.test(line)) {
-          const items: string[] = [];
-          while (i < n && /^\s*[-*+]\s+/.test(lines[i])) { items.push(lines[i].replace(/^\s*[-*+]\s+/, "")); i++; }
-          html.push(`<ul>${items.map((it) => `<li>${inlineMd(it)}</li>`).join("")}</ul>`);
-          continue;
-        }
-        if (/^\s*\d+\.\s+/.test(line)) {
-          const items: string[] = [];
-          while (i < n && /^\s*\d+\.\s+/.test(lines[i])) { items.push(lines[i].replace(/^\s*\d+\.\s+/, "")); i++; }
-          html.push(`<ol>${items.map((it) => `<li>${inlineMd(it)}</li>`).join("")}</ol>`);
-          continue;
-        }
-        const para: string[] = [];
-        while (i < n && lines[i].trim() && !blockStart(lines[i], i)) { para.push(lines[i]); i++; }
-        html.push(`<p>${inlineMd(para.join(" "))}</p>`);
-      }
-      return html.join("\n");
-    };
-
+    const esc = escapeHtml;
     const body = real
       .map((m) => {
         const who = m.role === "user" ? "You" : "MindVault";
         const cls = m.role === "user" ? "user" : "bot";
-        let s = `<section class="turn ${cls}"><div class="who">${who}</div><div class="content">${mdToHtml(m.content)}</div>`;
-        if (m.role !== "user" && m.sources && m.sources.length > 0) {
-          const names = m.sources
-            .map((src) => esc(src.name) + (src.references ? ` (${src.references})` : ""))
-            .join(", ");
-          s += `<div class="sources"><span>Sources:</span> ${names}</div>`;
-        }
+        let s = `<section class="turn ${cls}"><div class="who">${who}</div><div class="content">${markdownToHtml(m.content)}</div>`;
+        const sources = exportSources(m);
+        if (sources.length) s += `<div class="sources"><span>Sources:</span> ${sources.map(esc).join(", ")}</div>`;
         return s + "</section>";
       })
       .join("\n");
