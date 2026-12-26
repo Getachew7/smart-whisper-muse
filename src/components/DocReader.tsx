@@ -42,6 +42,13 @@ const MV_TABLE_CSS =
   // the other columns off the screen. A merged cell uses the width of the columns it covers.
   ".mv-sheet th,.mv-sheet td{white-space:pre-line}.mv-sheet th{position:static}.mv-sheet .mv-cell{width:max-content;max-width:20rem;overflow-wrap:anywhere}";
 
+/** Seconds as 1:05 or 1:02:05. */
+function clock(seconds: number): string {
+  const s = Math.floor(seconds);
+  const two = (n: number) => String(n).padStart(2, "0");
+  return s >= 3600 ? `${Math.floor(s / 3600)}:${two(Math.floor((s % 3600) / 60))}:${two(s % 60)}` : `${Math.floor(s / 60)}:${two(s % 60)}`;
+}
+
 /** The kept original's bytes, or null if none was kept. */
 async function viewFile(documentId: string): Promise<ArrayBuffer | null> {
   let r: Response;
@@ -590,6 +597,50 @@ export function DocReader({ doc, onClose }: { doc: OpenDoc | null; onClose: () =
     if (scan) setPdfView("plain");
   }, [scan, doc]);
 
+  // When each line of a transcript is said: times[chunk][line], in seconds. The lines come in
+  // order, so one that is said twice gets its own time.
+  const times = useMemo(() => {
+    const timings = data?.timings ?? [];
+    let at = 0;
+    return displayTexts.map((text) =>
+      text.split("\n").map((line) => {
+        const said = line.trim();
+        if (!said) return null;
+        for (let i = at; i < timings.length; i++) {
+          if (said.startsWith(timings[i][1].trim())) {
+            at = i + 1;
+            return timings[i][0];
+          }
+        }
+        return null;
+      }),
+    );
+  }, [data, displayTexts]);
+  const player = useRef<HTMLMediaElement | null>(null);
+  const [startsAt, setStartsAt] = useState<number | null>(null);
+  /** Move the player to a moment. Before its length is known, onLoadedMetadata does it. */
+  const seek = (seconds: number | null, play = false) => {
+    setStartsAt(seconds);
+    const p = player.current;
+    if (seconds === null || !p) return;
+    if (p.readyState >= 1) p.currentTime = seconds;
+    if (play) void p.play().catch(() => {});
+  };
+  const seekTo = (range: Range | undefined) => {
+    const said = range?.startContainer.parentElement?.closest<HTMLElement>("[data-time]")?.dataset.time;
+    seek(said ? Number(said) : null);
+  };
+  const [fullPicture, setFullPicture] = useState(false);
+  useEffect(() => {
+    setStartsAt(null);
+    setFullPicture(false);
+  }, [doc]);
+  const onPlayerReady = () => {
+    setHasOriginal(true);
+    if (startsAt !== null && player.current) player.current.currentTime = startsAt;
+  };
+  const onPlayerFailed = () => setOrig({ status: "none", reason: "no-original" });
+
   // Find-in-document: count matches per displayed chunk so they can be numbered
   // globally (for the counter + prev/next). Empty box → query-term highlight;
   // active box → find matches take over the in-text highlighting.
@@ -629,6 +680,7 @@ export function DocReader({ doc, onClose }: { doc: OpenDoc | null; onClose: () =
       if (m.ranges[0]) {
         m.setActive(0);
         scrollToRange(root, m.ranges[0]);
+        if (isMedia) seekTo(m.ranges[0]);
       }
     }, 80);
     return () => window.clearTimeout(timer);
@@ -658,6 +710,7 @@ export function DocReader({ doc, onClose }: { doc: OpenDoc | null; onClose: () =
     setActiveTarget(next);
     m.setActive(next);
     scrollToRange(scrollRef.current, m.ranges[next]);
+    if (isMedia) seekTo(m.ranges[next]);
   };
 
   const goFind = (delta: number) =>
@@ -849,7 +902,13 @@ export function DocReader({ doc, onClose }: { doc: OpenDoc | null; onClose: () =
                 alt={doc?.filename ?? ""}
                 onLoad={() => setHasOriginal(true)}
                 onError={() => setOrig({ status: "none", reason: "no-original" })}
-                className="mx-auto max-w-full rounded-md"
+                // Opened from a citation: small enough to see the cited text below it too.
+                onClick={() => hasCitation && setFullPicture((v) => !v)}
+                title={hasCitation ? (fullPicture ? "Show smaller" : "Show full size") : undefined}
+                className={cn(
+                  "mx-auto max-w-full rounded-md",
+                  hasCitation && (fullPicture ? "cursor-zoom-out" : "max-h-[45vh] cursor-zoom-in"),
+                )}
               />
             )}
 
@@ -989,24 +1048,33 @@ export function DocReader({ doc, onClose }: { doc: OpenDoc | null; onClose: () =
               );
             })()}
 
-            {showOriginal && origKind === "audio" && (
-              <audio
-                controls
-                src={rawUrl}
-                onLoadedMetadata={() => setHasOriginal(true)}
-                onError={() => setOrig({ status: "none" })}
-                className="w-full"
-              />
-            )}
-
-            {showOriginal && origKind === "video" && (
-              <video
-                controls
-                src={rawUrl}
-                onLoadedMetadata={() => setHasOriginal(true)}
-                onError={() => setOrig({ status: "none" })}
-                className="w-full rounded-md"
-              />
+            {showOriginal && isMedia && (
+              <div data-pinned className="sticky -top-4 z-10 -mx-5 bg-surface px-5 pb-3 pt-4">
+                {origKind === "audio" ? (
+                  <audio
+                    ref={(el) => { player.current = el; }}
+                    controls
+                    preload="metadata"
+                    src={rawUrl}
+                    onLoadedMetadata={onPlayerReady}
+                    onError={onPlayerFailed}
+                    className="w-full"
+                  />
+                ) : (
+                  <video
+                    ref={(el) => { player.current = el; }}
+                    controls
+                    preload="metadata"
+                    src={rawUrl}
+                    onLoadedMetadata={onPlayerReady}
+                    onError={onPlayerFailed}
+                    className="max-h-[38vh] w-full rounded-md bg-black"
+                  />
+                )}
+                {startsAt !== null && (
+                  <p className="mt-1.5 text-[11px] text-muted-foreground">Press play to hear it from {clock(startsAt)}.</p>
+                )}
+              </div>
             )}
 
             {/* Transcript heading above the indexed text for media */}
@@ -1019,9 +1087,11 @@ export function DocReader({ doc, onClose }: { doc: OpenDoc | null; onClose: () =
             {/* Indexed-text (chunk) view — fallback, and the transcript for media */}
             {showChunks && (
               <>
-                {willRenderOriginal && orig.status === "none" && orig.reason && !isMedia && (
+                {willRenderOriginal && orig.status === "none" && orig.reason && (
                   <div className="mb-3 rounded-md border-l-2 border-caution px-3 py-2 text-[11px] leading-relaxed text-caution-foreground">
-                    {orig.reason === "no-original"
+                    {isMedia
+                      ? "This recording can't be played here: MindVault did not keep it, or the browser can't play this kind of file. Below is what was said in it."
+                      : orig.reason === "no-original"
                       ? "Showing extracted text — this file's original wasn't kept (it predates original retention, or was added a way that didn't keep it). Re-upload it to the Vault to see the formatted version."
                       : `Showing extracted text — the original file couldn't be loaded or rendered.${orig.detail ? ` (${orig.detail})` : ""}`}
                   </div>
@@ -1070,9 +1140,22 @@ export function DocReader({ doc, onClose }: { doc: OpenDoc | null; onClose: () =
                         >
                           {(displayTexts[i] ?? c.text).split("\n").map((line, k) => {
                             const startIndex = match;
+                            const time = times[i]?.[k] ?? null;
                             if (findTerm) match += line.toLowerCase().split(findTerm.toLowerCase()).length - 1;
                             return (
-                              <div key={k} data-line data-no-cite={PAGE_LINE.test(line.trim()) || undefined} className="min-h-[1.7em] whitespace-pre-wrap">
+                              <div key={k} data-line data-time={time ?? undefined} data-no-cite={PAGE_LINE.test(line.trim()) || undefined} className={cn("min-h-[1.7em] whitespace-pre-wrap", time !== null && "mb-2")}>
+                                {time !== null && (
+                                  <button
+                                    type="button"
+                                    data-no-cite
+                                    disabled={!showOriginal}
+                                    onClick={() => seek(time, true)}
+                                    title={showOriginal ? "Play from here" : undefined}
+                                    className="mr-2 rounded font-mono text-[11px] text-muted-foreground enabled:hover:text-primary enabled:hover:underline"
+                                  >
+                                    {clock(time)}
+                                  </button>
+                                )}
                                 {findTerm ? (
                                   <FindMarkedText
                                     text={line}

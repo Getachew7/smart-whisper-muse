@@ -125,5 +125,7 @@ export function scrollToRange(scroller: HTMLElement, range: Range) {
   }
   const r = range.getBoundingClientRect();
   const box = scroller.getBoundingClientRect();
-  scroller.scrollTop += r.top - box.top - box.height * 0.35;
+  // Below whatever stays on top while scrolling, such as the player of a recording.
+  const pinned = scroller.querySelector<HTMLElement>("[data-pinned]")?.offsetHeight ?? 0;
+  scroller.scrollTop += r.top - box.top - Math.max(box.height * 0.35, Math.min(pinned + 48, box.height * 0.8));
 }

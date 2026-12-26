@@ -685,11 +685,14 @@ export interface DocText {
   documentId: string;
   filename: string;
   chunks: DocChunk[];
+  /** For a recording: when each line of the transcript starts, as [seconds, its first letters]. */
+  timings: [number, string][];
 }
 interface WireDocText {
   document_id: string;
   filename: string;
   chunks: { chunk_index: number; text: string }[];
+  timings?: [number, string][];
 }
 
 // URL for a document's retained original file — inline for viewing, or with
@@ -703,6 +706,7 @@ export const getDocumentText = async (documentId: string): Promise<DocText> => {
     documentId: d.document_id,
     filename: d.filename,
     chunks: (d.chunks ?? []).map((c) => ({ chunkIndex: c.chunk_index, text: c.text })),
+    timings: d.timings ?? [],
   };
 };
 
