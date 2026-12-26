@@ -19,7 +19,7 @@ const escape = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 
 /** Notes the app adds under an answer, after a line. They speak about files by name. */
 const NOTES =
-  /\n\n---\n\n\*\*(?:Read in part|Read from pictures|Not everything was read|Partial read|Not used in this answer|Check this file|This answer was cut off)/;
+  /\n\n---\n\n\*\*(?:Read in part|Read from pictures|Not searched|Not everything was read|Partial read|Not used in this answer|Check this file|This answer was cut off)/;
 
 export function numberCitations(content: string, names: string[]): Numbered {
   const said = content.toLowerCase();

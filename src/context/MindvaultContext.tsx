@@ -40,7 +40,28 @@ export interface Document {
   size: number;
   status: string; // raw backend ingest status: queued|transcribing|vectorizing|ready|error
   chunkCount: number; // indexed passages; 0 = nothing embedded (failed or empty)
+  problem: string | null; // why it could not be read, or that its text was lost
+  hasOriginal: boolean; // the file itself is kept, so it can be read again
 }
+
+/** Answers can't use this document: reading it failed, or none of its text is stored. */
+export const isBroken = (d: Pick<Document, "status" | "chunkCount">): boolean =>
+  d.status === "error" || (d.status === "ready" && d.chunkCount === 0);
+
+const toDocument = (d: api.ApiDocument): Document => ({
+  id: d.id,
+  name: d.name,
+  kind: d.kind,
+  category: d.category,
+  folder: d.folder,
+  summary: d.summary,
+  addedAt: d.addedAt,
+  size: d.size,
+  status: d.status,
+  chunkCount: d.chunkCount,
+  problem: d.problem,
+  hasOriginal: d.hasOriginal,
+});
 
 export interface SourceChunk {
   text: string;
@@ -112,6 +133,8 @@ interface MindvaultState {
   uploads: UploadItem[];
   enqueueFiles: (files: File[]) => void;
   deleteDocument: (id: string) => void;
+  /** Read a broken document again, from the kept file or from `file`. */
+  repairDocument: (id: string, file?: File) => Promise<void>;
   refreshDocuments: () => Promise<void>;
   refreshWorkspaces: () => Promise<void>;
   moveDocument: (id: string, folder: string | null) => void;
@@ -304,20 +327,7 @@ export function MindvaultProvider({ children }: { children: ReactNode }) {
         if (cancelled) return;
         setBackendError(null);
 
-        setDocuments(
-          apiDocs.map((d) => ({
-            id: d.id,
-            name: d.name,
-            kind: d.kind,
-            category: d.category,
-            folder: d.folder,
-            summary: d.summary,
-            addedAt: d.addedAt,
-            size: d.size,
-            status: d.status,
-            chunkCount: d.chunkCount,
-          })),
-        );
+        setDocuments(apiDocs.map(toDocument));
 
         // Merge thread metadata into state, preserving any already-loaded messages.
         setThreads((prev) => {
@@ -591,13 +601,11 @@ export function MindvaultProvider({ children }: { children: ReactNode }) {
             // Done — refresh the document list for this workspace, then clear the row.
             const fresh = await api.listDocuments(wsId);
             if (currentWorkspaceRef.current === wsId) {
-              setDocuments(
-                fresh.map((d) => ({
-                  id: d.id, name: d.name, kind: d.kind, category: d.category, folder: d.folder,
-                  summary: d.summary, addedAt: d.addedAt, size: d.size,
-                  status: d.status, chunkCount: d.chunkCount,
-                })),
-              );
+              setDocuments(fresh.map(toDocument));
+              const failed = fresh.find((d) => d.id === doc.id && isBroken(d));
+              if (failed) {
+                toast.error(`Answers can't use ${failed.name}`, { description: failed.problem ?? "It could not be read." });
+              }
             }
             setTimeout(() => {
               setUploads((prev) => prev.filter((u) => u.id !== doc.id));
@@ -634,14 +642,20 @@ export function MindvaultProvider({ children }: { children: ReactNode }) {
     try {
       const fresh = await api.listDocuments(wsId);
       if (currentWorkspaceRef.current !== wsId) return;
-      setDocuments(fresh.map((d) => ({
-        id: d.id, name: d.name, kind: d.kind, category: d.category, folder: d.folder,
-        summary: d.summary, addedAt: d.addedAt, size: d.size,
-        status: d.status, chunkCount: d.chunkCount,
-      })));
+      setDocuments(fresh.map(toDocument));
     } catch { /* ignore */ }
   }, [activeWorkspaceId]);
   refreshDocumentsRef.current = refreshDocuments;
+
+  const repairDocument = useCallback(async (id: string, file?: File) => {
+    try {
+      const doc = await api.repairDocument(id, file);
+      setDocuments((prev) => prev.map((d) => (d.id === id ? toDocument(doc) : d)));
+    } catch (e) {
+      toast.error("Could not read the file again", { description: messageOf(e) });
+      void refreshDocumentsRef.current();
+    }
+  }, []);
 
   // While any document here is still being processed, keep the list current. Covers files
   // saved from a chat attachment and uploads already running when the page was refreshed.
@@ -938,6 +952,7 @@ export function MindvaultProvider({ children }: { children: ReactNode }) {
         uploads,
         enqueueFiles,
         deleteDocument,
+        repairDocument,
         refreshDocuments,
         refreshWorkspaces,
         moveDocument,

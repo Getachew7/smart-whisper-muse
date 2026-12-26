@@ -3,7 +3,7 @@ import { useMemo, useRef, useState, type ChangeEvent } from "react";
 import { useDropzone } from "react-dropzone";
 import { motion, AnimatePresence } from "framer-motion";
 import { FileText, FileAudio, FileVideo, Trash2, Loader2, UploadCloud, CheckCircle2, AlertTriangle, RotateCcw, ChevronRight, Folder, FolderInput, FolderPlus, CheckSquare, Square } from "lucide-react";
-import { useMindvault, Document, FileKind } from "@/context/MindvaultContext";
+import { useMindvault, isBroken, Document, FileKind } from "@/context/MindvaultContext";
 import { DocReader, OpenDoc } from "@/components/DocReader";
 import { cn } from "@/lib/utils";
 import {
@@ -44,16 +44,6 @@ function iconFor(k: FileKind) {
 }
 
 /**
- * A doc is "recoverable" when its ingest errored, or it finished (not in-flight)
- * with nothing embedded. These are exactly the rows that earned a Retry action.
- */
-function isFailedOrEmpty(status: string, chunkCount: number): boolean {
-  const s = (status || "").toLowerCase();
-  if (s === "queued" || s === "transcribing" || s === "vectorizing" || s === "processing") return false;
-  return s === "error" || chunkCount === 0;
-}
-
-/**
  * Ingest status, made visible. A failed or empty ingest stands out (clay-red /
  * amber) so it's never silent; a healthy document stays quiet and just reports
  * how many passages were indexed. This is how you tell, at a glance, whether an
@@ -91,20 +81,34 @@ function StatusBadge({ status, chunkCount }: { status: string; chunkCount: numbe
   );
 }
 
-function DocRow({ doc, folders, onMove, onNewFolder, onDelete, onReplace, selectable, selected, onToggleSelect, onOpen }: {
+function RepairButton({ doc, onClick }: { doc: Document; onClick: () => void }) {
+  return (
+    <button
+      type="button"
+      onClick={onClick}
+      aria-label={`${doc.hasOriginal ? "Read again" : "Choose the file again"}: ${doc.name}`}
+      title={doc.hasOriginal ? "MindVault still has this file" : "MindVault does not have this file any more"}
+      className="shrink-0 h-8 inline-flex items-center gap-1.5 rounded-md border border-border px-2.5 text-[11px] font-medium hover:border-primary/40 hover:text-primary transition"
+    >
+      <RotateCcw className="h-3 w-3" /> {doc.hasOriginal ? "Read again" : "Choose file"}
+    </button>
+  );
+}
+
+function DocRow({ doc, folders, onMove, onNewFolder, onDelete, onRepair, selectable, selected, onToggleSelect, onOpen }: {
   doc: Document;
   folders: string[];
   onMove: (id: string, folder: string | null) => void;
   onNewFolder: () => void;
   onDelete: () => void;
-  onReplace: () => void;
+  onRepair: () => void;
   selectable?: boolean;
   selected?: boolean;
   onToggleSelect?: () => void;
   onOpen?: () => void;
 }) {
   const Icon = iconFor(doc.kind);
-  const recoverable = isFailedOrEmpty(doc.status, doc.chunkCount);
+  const broken = isBroken(doc);
   return (
     <motion.div
       layout
@@ -136,7 +140,11 @@ function DocRow({ doc, folders, onMove, onNewFolder, onDelete, onReplace, select
             {doc.category}
           </span>
         </div>
-        {doc.summary && (
+        {broken ? (
+          <p className="mt-0.5 text-[12px] leading-snug text-destructive">
+            {doc.problem ?? "No text was found in this file."}
+          </p>
+        ) : doc.summary && (
           <p className="mt-0.5 text-[12px] leading-snug text-muted-foreground line-clamp-1">{doc.summary}</p>
         )}
       </div>
@@ -178,16 +186,8 @@ function DocRow({ doc, folders, onMove, onNewFolder, onDelete, onReplace, select
           </DropdownMenuItem>
         </DropdownMenuContent>
       </DropdownMenu>
-      {recoverable && (
-        <button
-          type="button"
-          onClick={onReplace}
-          aria-label={`Re-upload ${doc.name}`}
-          title="Remove & re-upload this file"
-          className="shrink-0 h-8 w-8 inline-flex items-center justify-center rounded-md text-muted-foreground hover:text-primary hover:bg-primary/10 transition"
-        >
-          <RotateCcw className="h-3.5 w-3.5" />
-        </button>
+      {broken && (
+        <RepairButton doc={doc} onClick={onRepair} />
       )}
       <button
         type="button"
@@ -204,7 +204,7 @@ function DocRow({ doc, folders, onMove, onNewFolder, onDelete, onReplace, select
 }
 
 function VaultPage() {
-  const { documents, deleteDocument, enqueueFiles, moveDocument, moveDocuments, deleteDocuments } = useMindvault();
+  const { documents, deleteDocument, repairDocument, enqueueFiles, moveDocument, moveDocuments, deleteDocuments } = useMindvault();
   const { getRootProps, getInputProps, isDragActive } = useDropzone({
     onDrop: (files) => enqueueFiles(files),
     accept: {
@@ -309,34 +309,32 @@ function VaultPage() {
     setNewFolderTarget(null);
   };
 
-  // C-light recovery: replacing a failed/empty doc opens the picker, drops the
-  // old row, and ingests the freshly-chosen file. Deleting the row also removes
-  // its retained original from disk.
-  const replaceInputRef = useRef<HTMLInputElement>(null);
-  const replaceTargetRef = useRef<string | null>(null);
-  const triggerReplace = (id: string) => {
-    replaceTargetRef.current = id;
-    replaceInputRef.current?.click();
+  // Repair: read a broken document again under the same id, so its folder and the answers that
+  // cite it stay. Without the kept file, the person chooses it again.
+  const repairInputRef = useRef<HTMLInputElement>(null);
+  const repairTargetRef = useRef<string | null>(null);
+  const repair = (d: Document) => {
+    if (d.hasOriginal) return void repairDocument(d.id);
+    repairTargetRef.current = d.id;
+    repairInputRef.current?.click();
   };
-  const onReplaceChosen = (e: ChangeEvent<HTMLInputElement>) => {
-    const files = Array.from(e.target.files ?? []);
-    const targetId = replaceTargetRef.current;
-    if (files.length && targetId) {
-      deleteDocument(targetId); // remove the failed row
-      enqueueFiles(files); // ingest the replacement fresh
-    }
-    replaceTargetRef.current = null;
+  const onRepairChosen = (e: ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (file && repairTargetRef.current) void repairDocument(repairTargetRef.current, file);
+    repairTargetRef.current = null;
     e.target.value = ""; // allow re-picking the same filename later
   };
+  const broken = documents.filter(isBroken);
+  const repairable = broken.filter((d) => d.hasOriginal);
 
   return (
     <div className="h-full overflow-y-auto">
       <div className="max-w-3xl mx-auto px-8 py-10">
         <input
-          ref={replaceInputRef}
+          ref={repairInputRef}
           type="file"
           className="hidden"
-          onChange={onReplaceChosen}
+          onChange={onRepairChosen}
           accept=".pdf,.docx,.pptx,.xlsx,.csv,.json,.rtf,.txt,.md,.png,.jpg,.jpeg,.webp,.gif,.mp3,.wav,.m4a,.mp4,.mov"
         />
         <h1 className="font-serif text-3xl font-medium tracking-tight">Documents Vault</h1>
@@ -356,6 +354,50 @@ function VaultPage() {
           <div className="text-sm font-medium">{isDragActive ? "Drop to ingest" : "Drop files or click to browse"}</div>
           <div className="mt-1 text-[11px] text-muted-foreground">PDF · DOCX · PPTX · XLSX · IMG · TXT · MD · MP3 · MP4</div>
         </div>
+
+        {broken.length > 0 && (
+          <div role="status" className="mt-6 rounded-xl border border-destructive/30 bg-destructive/5 px-4 py-3">
+            <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-2">
+              <p className="flex items-center gap-2 text-sm font-medium">
+                <AlertTriangle className="h-4 w-4 shrink-0 text-destructive" />
+                Answers can't use {broken.length === 1 ? "1 file" : `${broken.length} files`} in this workspace
+              </p>
+              {repairable.length > 1 && (
+                <button
+                  type="button"
+                  onClick={() => repairable.forEach((d) => void repairDocument(d.id))}
+                  className="shrink-0 rounded-md border border-border bg-card px-2.5 py-1.5 text-[11px] font-medium hover:border-primary/40 hover:text-primary transition"
+                >
+                  Read {repairable.length} files again
+                </button>
+              )}
+            </div>
+            <ul className="mt-2 max-h-72 divide-y divide-border overflow-y-auto">
+              {broken.map((d) => (
+                <li key={d.id} className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1.5 py-2">
+                  <div className="min-w-[12rem] flex-1">
+                    <p className="truncate text-[13px]" title={d.name}>{d.name}</p>
+                    <p className="text-xs leading-snug text-muted-foreground">
+                      {d.problem ?? "No text was found in this file."}
+                      {!d.hasOriginal && " MindVault does not have the file itself any more."}
+                    </p>
+                  </div>
+                  <div className="flex shrink-0 gap-1.5">
+                    <RepairButton doc={d} onClick={() => repair(d)} />
+                    <button
+                      type="button"
+                      onClick={() => setPendingDelete(d)}
+                      aria-label={`Delete ${d.name}`}
+                      className="h-8 rounded-md px-2 text-[11px] font-medium text-muted-foreground hover:bg-destructive/10 hover:text-destructive transition"
+                    >
+                      Delete
+                    </button>
+                  </div>
+                </li>
+              ))}
+            </ul>
+          </div>
+        )}
 
         <div className="mt-10">
           <div className="flex items-center justify-between mb-3 gap-3">
@@ -464,7 +506,7 @@ function VaultPage() {
                     onMove={moveDocument}
                     onNewFolder={() => openNewFolder(d)}
                     onDelete={() => setPendingDelete(d)}
-                    onReplace={() => triggerReplace(d.id)}
+                    onRepair={() => repair(d)}
                     selectable={selectMode}
                     selected={selected.has(d.id)}
                     onToggleSelect={() => toggleSelect(d.id)}
@@ -501,7 +543,7 @@ function VaultPage() {
                               onMove={moveDocument}
                               onNewFolder={() => openNewFolder(d)}
                               onDelete={() => setPendingDelete(d)}
-                              onReplace={() => triggerReplace(d.id)}
+                              onRepair={() => repair(d)}
                               selectable={selectMode}
                               selected={selected.has(d.id)}
                               onToggleSelect={() => toggleSelect(d.id)}

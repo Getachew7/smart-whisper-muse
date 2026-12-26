@@ -5,7 +5,7 @@ import {
   PanelRightClose, FolderClosed, ChevronRight,
 } from "lucide-react";
 import { useState } from "react";
-import { useMindvault, FileKind, UploadStatus, Document } from "@/context/MindvaultContext";
+import { useMindvault, FileKind, UploadStatus, Document, isBroken } from "@/context/MindvaultContext";
 import { DocReader, OpenDoc } from "@/components/DocReader";
 import { cn } from "@/lib/utils";
 
@@ -77,7 +77,11 @@ function FileRow({ doc, onOpen }: { doc: Document; onOpen?: () => void }) {
       </div>
       <div className="min-w-0 flex-1">
         <div className="text-[13px] text-foreground/90 truncate">{doc.name}</div>
-        <div className="text-[10px] text-muted-foreground">{formatSize(doc.size)}</div>
+        {isBroken(doc) ? (
+          <div className="text-[10px] text-destructive" title={doc.problem ?? undefined}>Answers can't use this file</div>
+        ) : (
+          <div className="text-[10px] text-muted-foreground">{formatSize(doc.size)}</div>
+        )}
       </div>
     </div>
   );

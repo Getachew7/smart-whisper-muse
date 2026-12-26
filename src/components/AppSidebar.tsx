@@ -55,7 +55,7 @@ import {
   AlertDialogTitle,
 } from "@/components/ui/alert-dialog";
 import { cn } from "@/lib/utils";
-import { useMindvault, Thread } from "@/context/MindvaultContext";
+import { useMindvault, isBroken, Thread } from "@/context/MindvaultContext";
 import { useAccount } from "@/components/AccountGate";
 import { PasswordForm } from "@/components/PasswordForm";
 import { ShareWorkspace } from "@/components/ShareWorkspace";
@@ -313,6 +313,7 @@ export function AppSidebar() {
     toggleThreadStar,
     storageUsedMb,
     storageQuotaMb,
+    documents,
   } = useMindvault();
 
   // Workspace create/delete dialog state
@@ -326,6 +327,7 @@ export function AppSidebar() {
 
   const pct = Math.min(100, (storageUsedMb / storageQuotaMb) * 100);
   const isOnChatRoute = pathname === "/";
+  const brokenFiles = documents.filter(isBroken).length;
 
   const [renamingId, setRenamingId] = useState<string | null>(null);
   const [pendingDelete, setPendingDelete] = useState<Thread | null>(null);
@@ -458,6 +460,17 @@ export function AppSidebar() {
                         )}
                         <item.icon className="h-4 w-4 relative z-10" />
                         {!collapsed && <span className="relative z-10 text-sm">{item.title}</span>}
+                        {item.url === "/vault" && brokenFiles > 0 && (
+                          <span
+                            title={`Answers can't use ${brokenFiles} file${brokenFiles === 1 ? "" : "s"} here`}
+                            className={cn(
+                              "z-10 flex h-4 min-w-4 items-center justify-center rounded-full bg-destructive px-1 text-[10px] font-medium tabular-nums text-destructive-foreground",
+                              collapsed ? "absolute right-0 top-0" : "relative ml-auto",
+                            )}
+                          >
+                            {brokenFiles}
+                          </span>
+                        )}
                       </Link>
                     </SidebarMenuButton>
                   </SidebarMenuItem>

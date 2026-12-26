@@ -92,6 +92,8 @@ interface WireDocument {
   chunk_count: number;
   created_at: string;
   folder?: string | null;
+  problem?: string | null;
+  has_original?: boolean;
   duplicate_of?: string | null;
 }
 
@@ -152,6 +154,10 @@ export interface ApiDocument {
   chunkCount: number;
   addedAt: number;
   folder: string | null;
+  /** Why it could not be read, or that its text was lost. */
+  problem: string | null;
+  /** MindVault keeps the file itself, so it can read it again. */
+  hasOriginal: boolean;
   duplicateOf?: string | null;
 }
 
@@ -228,6 +234,8 @@ const mapDocument = (d: WireDocument): ApiDocument => ({
   chunkCount: d.chunk_count,
   addedAt: ms(d.created_at),
   folder: d.folder ?? null,
+  problem: d.problem ?? null,
+  hasOriginal: d.has_original ?? false,
   duplicateOf: d.duplicate_of ?? null,
 });
 
@@ -706,7 +714,18 @@ export const uploadDocument = async (
   const form = new FormData();
   form.append("file", file);
   form.append("workspace_id", workspaceId);
-  const res = await apiFetch(`${API_URL}/api/upload`, { method: "POST", body: form });
+  return sendFile(`${API_URL}/api/upload`, form);
+};
+
+/** Read a broken document again, from the kept original or from `file`. Its id stays. */
+export const repairDocument = async (documentId: string, file?: File): Promise<ApiDocument> => {
+  const form = new FormData();
+  if (file) form.append("file", file);
+  return sendFile(`${API_URL}/api/documents/${documentId}/repair`, form);
+};
+
+async function sendFile(url: string, form: FormData): Promise<ApiDocument> {
+  const res = await apiFetch(url, { method: "POST", body: form });
   if (!res.ok) {
     let detail = `${res.status} ${res.statusText}`;
     try {
@@ -718,7 +737,7 @@ export const uploadDocument = async (
     throw new Error(detail);
   }
   return mapDocument(await res.json());
-};
+}
 
 // ---------------------------------------------------------------------------
 // Settings (live provider config)
