@@ -8,6 +8,7 @@ import { useState } from "react";
 import { useMindvault, FileKind, UploadStatus, Document, isBroken } from "@/context/MindvaultContext";
 import { DocReader, OpenDoc } from "@/components/DocReader";
 import { cn } from "@/lib/utils";
+import { fileSize } from "@/lib/file-size";
 
 function iconFor(kind: FileKind) {
   if (kind === "audio") return FileAudio;
@@ -24,12 +25,6 @@ function statusLabel(s: UploadStatus) {
     success: "Success",
     error: "Failed",
   }[s];
-}
-
-function formatSize(bytes: number) {
-  if (bytes < 1024) return `${bytes} B`;
-  if (bytes < 1_048_576) return `${(bytes / 1024).toFixed(1)} KB`;
-  return `${(bytes / 1_048_576).toFixed(1)} MB`;
 }
 
 /* ---------------------------------------------------------------------------
@@ -80,7 +75,7 @@ function FileRow({ doc, onOpen }: { doc: Document; onOpen?: () => void }) {
         {isBroken(doc) ? (
           <div className="text-[10px] text-destructive" title={doc.problem ?? undefined}>Answers can't use this file</div>
         ) : (
-          <div className="text-[10px] text-muted-foreground">{formatSize(doc.size)}</div>
+          <div className="text-[10px] text-muted-foreground">{fileSize(doc.size)}</div>
         )}
       </div>
     </div>

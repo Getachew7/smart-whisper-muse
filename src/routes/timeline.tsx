@@ -13,15 +13,13 @@ export const Route = createFileRoute("/timeline")({
       { title: "Timeline — MINDVAULT" },
       {
         name: "description",
-        content: "Trace how any topic evolved across your meetings, in order.",
+        content: "Trace how any topic evolved across your documents, in order.",
       },
       { property: "og:title", content: "Timeline — MINDVAULT" },
     ],
   }),
   component: TimelinePage,
 });
-
-const EXAMPLES = ["standup time", "pricing", "TikTok", "Fiverr"];
 
 // kind → calm, meaning-signaling treatment (decision = clay, action = sage, fact = neutral)
 function kindStyle(k: string): { badge: string; dot: string } {
@@ -113,7 +111,7 @@ function TimelinePage() {
           Timeline
         </h1>
         <p className="mt-1.5 text-sm text-muted-foreground">
-          Trace how a topic evolved across your meetings — in the order it actually unfolded.
+          Trace how a topic evolved across your documents — in the order it actually unfolded.
         </p>
 
         <div className="relative mt-6">
@@ -122,7 +120,7 @@ function TimelinePage() {
             value={query}
             onChange={(e) => setQuery(e.target.value)}
             autoFocus
-            placeholder="Trace a topic — e.g. pricing, TikTok, standup time"
+            placeholder="Trace a topic, for example a project, a person or a price"
             aria-label="Trace a topic"
             className="w-full rounded-xl border border-border bg-surface py-2.5 pl-10 pr-9 text-sm outline-none focus:ring-1 focus:ring-primary/40"
           />
@@ -143,20 +141,8 @@ function TimelinePage() {
           <div className="mt-10 rounded-2xl border border-dashed border-border px-6 py-10 text-center">
             <History className="mx-auto h-8 w-8 text-muted-foreground/40" />
             <p className="mt-3 text-sm text-muted-foreground">
-              Type a topic above to trace how it evolved across your meetings.
+              Type a topic above to trace how it evolved across your documents.
             </p>
-            <div className="mt-4 flex flex-wrap justify-center gap-2">
-              {EXAMPLES.map((ex) => (
-                <button
-                  key={ex}
-                  type="button"
-                  onClick={() => setQuery(ex)}
-                  className="rounded-full border border-border bg-surface px-3 py-1 text-xs text-foreground transition-colors hover:border-primary/40"
-                >
-                  {ex}
-                </button>
-              ))}
-            </div>
           </div>
         )}
 
@@ -174,12 +160,12 @@ function TimelinePage() {
           <>
             {entries.length === 0 ? (
               <div className="mt-8 rounded-2xl border border-border bg-card px-4 py-10 text-center text-sm text-muted-foreground">
-                No meetings mention “{q}”.
+                No documents mention “{q}”.
               </div>
             ) : (
               <>
                 <p className="mb-5 mt-8 text-[12px] text-muted-foreground">
-                  {entries.length} meeting{entries.length === 1 ? "" : "s"} mention “{q}”, oldest
+                  {entries.length} document{entries.length === 1 ? "" : "s"} mention “{q}”, oldest
                   first.
                 </p>
                 <ol className="relative ml-2 border-l border-border">

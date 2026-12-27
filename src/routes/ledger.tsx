@@ -6,6 +6,7 @@ import * as api from "@/lib/api/mindvault";
 import type { LedgerData, LedgerItem, LedgerAction } from "@/lib/api/mindvault";
 import { DocReader, OpenDoc } from "@/components/DocReader";
 import { cn } from "@/lib/utils";
+import { useBackAgain } from "@/lib/connection";
 
 export const Route = createFileRoute("/ledger")({
   head: () => ({
@@ -14,7 +15,7 @@ export const Route = createFileRoute("/ledger")({
       {
         name: "description",
         content:
-          "Every decision, action item, and fact from your meetings, traced to its source.",
+          "Every decision, action item, and fact from your documents, traced to its source.",
       },
       { property: "og:title", content: "Ledger — MINDVAULT" },
     ],
@@ -92,6 +93,7 @@ function LedgerPage() {
       query: query.trim() || undefined,
     });
 
+  const back = useBackAgain();
   useEffect(() => {
     if (!activeWorkspace.id) return; // wait for the workspace to resolve (avoids //ledger 404)
     let cancelled = false;
@@ -114,7 +116,7 @@ function LedgerPage() {
     return () => {
       cancelled = true;
     };
-  }, [activeWorkspace.id]);
+  }, [activeWorkspace.id, back]);
 
   const q = query.trim().toLowerCase();
   const match = (i: LedgerItem) =>
@@ -160,8 +162,8 @@ function LedgerPage() {
           Ledger
         </h1>
         <p className="mt-1.5 text-sm text-muted-foreground">
-          Every decision, action item, and fact from your meetings — each traced to its source.
-          {data ? ` Drawn from ${data.meetings} meeting${data.meetings === 1 ? "" : "s"}.` : ""}
+          Every decision, action item, and fact from your documents — each traced to its source.
+          {data ? ` Drawn from ${data.meetings} document${data.meetings === 1 ? "" : "s"}.` : ""}
         </p>
         {data && data.people.length > 0 && (
           <p className="mt-1 text-[12px] text-muted-foreground">People: {data.people.join(", ")}</p>

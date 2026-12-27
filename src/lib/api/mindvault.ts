@@ -9,6 +9,7 @@
  */
 
 import { API_URL } from "@/lib/config";
+import { reached, setPing, unreachable, UNREACHABLE } from "@/lib/connection";
 import type { FileKind } from "@/context/MindvaultContext";
 
 // Render a FastAPI error `detail` (a string, or a 422 array of {loc, msg}) as a
@@ -251,8 +252,28 @@ export const SIGNED_OUT_EVENT = "mindvault:signed-out";
 
 /** Use this for every request to the backend: it sends the sign-in cookie, and returns the
  *  app to the sign-in screen when the backend says the session is over. */
+const isThere = () => fetch(`${API_URL}/api/health`, { credentials: "include" }).then(() => true, () => false);
+setPing(isThere);
+
+/** Ask the server whether it is there, and let the app know. */
+export async function checkServer(): Promise<void> {
+  if (await isThere()) reached();
+  else unreachable();
+}
+
 export async function apiFetch(url: string, init?: RequestInit): Promise<Response> {
-  const res = await fetch(url, { credentials: "include", ...init });
+  let res: Response;
+  try {
+    res = await fetch(url, { credentials: "include", ...init });
+  } catch (e) {
+    if (e instanceof DOMException && e.name === "AbortError") throw e;
+    // The browser says no more than "Failed to fetch", also when the server is there and this
+    // one request broke. So ask it something simple.
+    if (await isThere()) throw new Error("Something went wrong in MindVault. An admin can see it in Settings, under Recent problems.");
+    unreachable();
+    throw new Error(UNREACHABLE);
+  }
+  reached();
   if (res.status === 401) window.dispatchEvent(new Event(SIGNED_OUT_EVENT));
   return res;
 }
@@ -483,9 +504,12 @@ export interface AnalyticsData {
   neverCited: { documentId: string; filename: string }[];
   answersPerDay: { date: string; count: number }[];
   retrieval: RetrievalStats;
+  /** What the check of each statement against the files found, over all answers. */
+  statements: { supported: number; partial: number; notFound: number };
 }
 
 interface WireAnalytics {
+  statements?: { supported: number; partial: number; not_found: number };
   total_answers: number;
   grounded_answers: number;
   unbacked_answers: number;
@@ -517,6 +541,11 @@ export const getAnalytics = async (workspaceId: string): Promise<AnalyticsData> 
     topCited: d.top_cited.map((x) => ({ documentId: x.document_id, filename: x.filename, answers: x.answers })),
     neverCited: d.never_cited.map((x) => ({ documentId: x.document_id, filename: x.filename })),
     answersPerDay: d.answers_per_day.map((x) => ({ date: x.date, count: x.count })),
+    statements: {
+      supported: d.statements?.supported ?? 0,
+      partial: d.statements?.partial ?? 0,
+      notFound: d.statements?.not_found ?? 0,
+    },
     retrieval: {
       avgSources: d.retrieval?.avg_sources ?? 0,
       avgChunks: d.retrieval?.avg_chunks ?? 0,

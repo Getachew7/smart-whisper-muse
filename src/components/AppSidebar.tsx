@@ -61,6 +61,7 @@ import { useNewProblems } from "@/components/RecentProblems";
 import { PasswordForm } from "@/components/PasswordForm";
 import { ShareWorkspace } from "@/components/ShareWorkspace";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import { fileSize } from "@/lib/file-size";
 
 /** Who is signed in, with a menu to change the password or sign out. */
 function AccountMenu({ compact = false }: { compact?: boolean }) {
@@ -312,8 +313,7 @@ export function AppSidebar() {
     renameThread,
     deleteThread,
     toggleThreadStar,
-    storageUsedMb,
-    storageQuotaMb,
+    storageUsed,
     documents,
   } = useMindvault();
 
@@ -326,7 +326,6 @@ export function AppSidebar() {
   const [sharing, setSharing] = useState(false);
   const visibleNav = navItems.filter((item) => !item.adminOnly || user.role === "admin");
 
-  const pct = Math.min(100, (storageUsedMb / storageQuotaMb) * 100);
   const isOnChatRoute = pathname === "/";
   const brokenFiles = documents.filter(isBroken).length;
   const newProblems = useNewProblems(user.role === "admin");
@@ -586,17 +585,9 @@ export function AppSidebar() {
           <div className="rounded-xl border border-sidebar-border bg-sidebar-accent/40 p-3">
             <AccountMenu />
             <div className="mt-3">
-              <div className="flex items-center justify-between text-[11px] text-muted-foreground mb-1.5">
-                <span>Storage</span>
-                <span className="tabular-nums">{storageUsedMb.toFixed(1)} / {storageQuotaMb} MB</span>
-              </div>
-              <div className="h-1.5 w-full rounded-full bg-sidebar-border overflow-hidden">
-                <motion.div
-                  initial={{ width: 0 }}
-                  animate={{ width: `${pct}%` }}
-                  transition={{ duration: 0.8, ease: "easeOut" }}
-                  className="h-full bg-muted-foreground/50"
-                />
+              <div className="flex items-center justify-between text-[11px] text-muted-foreground" title="The original files in this workspace">
+                <span>{documents.length} {documents.length === 1 ? "file" : "files"} here</span>
+                <span className="tabular-nums">{fileSize(storageUsed)}</span>
               </div>
             </div>
           </div>

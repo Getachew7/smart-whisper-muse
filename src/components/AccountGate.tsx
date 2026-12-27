@@ -6,6 +6,7 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { PasswordForm } from "@/components/PasswordForm";
 import * as api from "@/lib/api/mindvault";
+import { BACK_EVENT, UNREACHABLE } from "@/lib/connection";
 
 type State =
   | { step: "loading" }
@@ -60,6 +61,14 @@ export function AccountGate({ children }: { children: ReactNode }) {
     void check();
   }, [check]);
 
+  // The server is back: go on without a click. Only from the "can't reach" page.
+  useEffect(() => {
+    if (state.step !== "unreachable") return;
+    const again = () => void check();
+    window.addEventListener(BACK_EVENT, again);
+    return () => window.removeEventListener(BACK_EVENT, again);
+  }, [state.step, check]);
+
   // The backend said "not signed in" to some request: the session ran out, or ended elsewhere.
   useEffect(() => {
     const onSignedOut = () => {
@@ -97,11 +106,12 @@ export function AccountGate({ children }: { children: ReactNode }) {
         )}
         {state.step === "unreachable" && (
           <>
-            <h1 className="text-xl font-semibold">Can't reach the MindVault server</h1>
+            <h1 className="text-xl font-semibold">MindVault didn't open</h1>
             <p className="mt-2 text-sm text-muted-foreground">
-              Check that the backend is running and up to date, then try again.
+              {state.reason === UNREACHABLE
+                ? "The MindVault server can't be reached. This does not change your documents. This page opens by itself when it is back. If it takes long, tell the person who runs MindVault."
+                : state.reason}
             </p>
-            <p className="mt-2 text-xs text-muted-foreground">({state.reason})</p>
             <Button className="mt-5" onClick={() => void check()}>
               Try again
             </Button>

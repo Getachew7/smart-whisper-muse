@@ -24,6 +24,7 @@ import {
   DropdownMenuLabel,
   DropdownMenuSeparator,
 } from "@/components/ui/dropdown-menu";
+import { fileSize } from "@/lib/file-size";
 
 export const Route = createFileRoute("/vault")({
   head: () => ({
@@ -150,7 +151,7 @@ function DocRow({ doc, folders, onMove, onNewFolder, onDelete, onRepair, selecta
       </div>
       <StatusBadge status={doc.status} chunkCount={doc.chunkCount} />
       <span className="shrink-0 text-[11px] tabular-nums text-muted-foreground">
-        {(doc.size / 1024).toFixed(0)} KB
+        {fileSize(doc.size)}
       </span>
       {!selectable && (
         <>
@@ -344,7 +345,7 @@ function VaultPage() {
         />
         <h1 className="font-serif text-3xl font-medium tracking-tight">Documents Vault</h1>
         <p className="mt-1.5 text-sm text-muted-foreground">
-          Files are transcribed, chunked and embedded. Original files are kept on this computer so spreadsheets can be queried exactly, and are removed when you delete the document. With a cloud model, text is sent to that provider.
+          Files are transcribed, chunked and embedded. Original files are kept on the MindVault server so spreadsheets can be queried exactly, and are removed when you delete the document. With a cloud model, text is sent to that provider.
         </p>
 
         <div

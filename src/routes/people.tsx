@@ -20,6 +20,7 @@ import {
   DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import * as api from "@/lib/api/mindvault";
+import { useBackAgain } from "@/lib/connection";
 
 export const Route = createFileRoute("/people")({
   head: () => ({ meta: [{ title: "People — MINDVAULT" }] }),
@@ -47,9 +48,10 @@ function useList<T>(load: () => Promise<T>) {
       setError(messageOf(e));
     }
   }, [load]);
+  const back = useBackAgain();
   useEffect(() => {
     void reload();
-  }, [reload]);
+  }, [reload, back]);
   return { data, error, reload };
 }
 
@@ -371,9 +373,10 @@ function Activity() {
       setBusy(false);
     }
   }, []);
+  const back = useBackAgain();
   useEffect(() => {
     void load();
-  }, [load]);
+  }, [load, back]);
 
   if (!entries) return <Waiting error={error} />;
   return (

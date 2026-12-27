@@ -21,6 +21,8 @@ import * as api from "@/lib/api/mindvault";
 import type { AnalyticsData } from "@/lib/api/mindvault";
 import { cn } from "@/lib/utils";
 import { DocReader, type OpenDoc } from "@/components/DocReader";
+import { useBackAgain } from "@/lib/connection";
+import { fileSize } from "@/lib/file-size";
 
 export const Route = createFileRoute("/analytics")({
   head: () => ({
@@ -39,14 +41,6 @@ export const Route = createFileRoute("/analytics")({
 const clamp01 = (x: number) => Math.max(0, Math.min(1, x));
 const pct = (x: number) => `${Math.round(clamp01(x) * 100)}%`;
 const fmtNum = (n: number) => n.toLocaleString();
-
-function fmtBytes(n: number): string {
-  if (!n || n < 0) return "0 B";
-  const u = ["B", "KB", "MB", "GB", "TB"];
-  const i = Math.min(u.length - 1, Math.floor(Math.log(n) / Math.log(1024)));
-  const v = n / Math.pow(1024, i);
-  return `${v >= 100 || i === 0 ? Math.round(v) : v.toFixed(1)} ${u[i]}`;
-}
 
 function fmtDay(s: string): string {
   const d = new Date(`${s}T00:00:00`);
@@ -347,7 +341,9 @@ function AnalyticsPage() {
   const [loading, setLoading] = useState(true);
   const [err, setErr] = useState<string | null>(null);
 
+  const back = useBackAgain();
   useEffect(() => {
+    if (!activeWorkspace.id) return;
     let cancelled = false;
     setLoading(true);
     setErr(null);
@@ -358,7 +354,7 @@ function AnalyticsPage() {
     return () => {
       cancelled = true;
     };
-  }, [activeWorkspace.id]);
+  }, [activeWorkspace.id, back]);
 
   // ---- derived metrics (all computed from real data) -----------------------
   const m = useMemo(() => {
@@ -408,13 +404,15 @@ function AnalyticsPage() {
     return { docs, totalStorage, totalPassages, indexedDocs, ingestRate, kindAgg, growth, recent, grounding, coverage, health, streak, totalInWindow, peak };
   }, [documents, data]);
 
+  const unused = data?.neverCited.length ?? 0;
   const healthVerdict = (h: number) =>
     h >= 85 ? "Excellent — answers are well-grounded and your vault is broadly used."
-      : h >= 70 ? "Healthy — most answers cite sources; a few documents sit unused."
+      : h >= 70 ? `Healthy — most answers cite sources${unused ? `; ${unused === 1 ? "1 document has" : `${unused} documents have`} not been used yet` : ""}.`
         : h >= 50 ? "Fair — grounding and coverage both have room to grow."
           : "Needs attention — many answers go unbacked, or documents are never cited.";
 
   const hasDocs = (documents?.length ?? 0) > 0;
+  const checked = data ? data.statements.supported + data.statements.partial + data.statements.notFound : 0;
   const hasAnswers = (data?.totalAnswers ?? 0) > 0;
 
   const retr = data?.retrieval ?? { avgSources: 0, avgChunks: 0, fullReadAnswers: 0, searchAnswers: 0, sourcesHistogram: { "1": 0, "2": 0, "3": 0, "4+": 0 } };
@@ -522,7 +520,7 @@ function AnalyticsPage() {
               <StatTile icon={MessageSquare} label="Answers" value={fmtNum(data.totalAnswers)} sub={`${fmtNum(workspaceThreads.length)} conversation${workspaceThreads.length === 1 ? "" : "s"}`} delay={0.02} />
               <StatTile icon={Database} label="Documents" value={fmtNum(data.documentCount)} sub={`${fmtNum(m.indexedDocs)} fully indexed`} delay={0.06} />
               <StatTile icon={Layers} label="Passages" value={fmtNum(m.totalPassages)} sub="embedded & searchable" delay={0.1} />
-              <StatTile icon={HardDrive} label="Vault size" value={fmtBytes(m.totalStorage)} sub="kept on the MindVault server" delay={0.14} />
+              <StatTile icon={HardDrive} label="Vault size" value={fileSize(m.totalStorage)} sub="kept on the MindVault server" delay={0.14} />
             </div>
 
             {/* ---------- RAG Triad (the diagnostic split) ----------------- */}
@@ -530,11 +528,10 @@ function AnalyticsPage() {
               <div className="pt-2">
                 <div className="flex items-center gap-2">
                   <Boxes className="h-4 w-4 text-primary" />
-                  <h2 className="font-serif text-lg font-medium tracking-tight">RAG Triad</h2>
+                  <h2 className="font-serif text-lg font-medium tracking-tight">Answer quality</h2>
                 </div>
                 <p className="mt-0.5 max-w-2xl text-[12px] text-muted-foreground">
-                  The diagnostic that isolates <span className="text-foreground">where</span> the pipeline succeeds or fails — did it
-                  retrieve the right context, did the answer stay grounded in it, and did it address the question.
+                  Did MindVault find the right files, and do its answers keep to what they say?
                 </p>
               </div>
             </Reveal>
@@ -587,27 +584,36 @@ function AnalyticsPage() {
                   <div className="mt-3.5">
                     <SignalBar label="Grounded" value={m.grounding} color="var(--source-foreground)" />
                   </div>
-                  <p className="mt-2.5 text-[10.5px] leading-relaxed text-muted-foreground/70">
-                    Answer-level today. Claim-level faithfulness — every sentence traced to a passage — is the next upgrade.
-                  </p>
                 </Card>
               </Reveal>
 
-              {/* Answer relevance — honest stub (needs a judge or feedback) */}
+              {/* Each statement of an answer, checked against the files (the panel under an answer) */}
               <Reveal delay={0.11}>
-                <Card className="h-full border-dashed p-5">
+                <Card className="h-full p-5">
                   <div className="flex items-center justify-between">
                     <div className="flex items-center gap-2 text-muted-foreground">
-                      <Target className="h-4 w-4 text-muted-foreground" />
-                      <span className="text-[10.5px] font-medium uppercase tracking-[0.12em]">Answer relevance</span>
+                      <Target className="h-4 w-4 text-primary" />
+                      <span className="text-[10.5px] font-medium uppercase tracking-[0.12em]">Statements checked</span>
                     </div>
-                    <span className="rounded-full bg-caution/50 px-2 py-0.5 text-[10px] text-caution-foreground">not yet measured</span>
+                    <span className="rounded-full bg-source/50 px-2 py-0.5 text-[10px] text-source-foreground">measured</span>
                   </div>
-                  <div className="mt-3 text-[30px] font-semibold leading-none text-muted-foreground/40">—</div>
-                  <p className="mt-2.5 text-[11.5px] leading-relaxed text-muted-foreground">
-                    Whether an answer actually addresses the question can't be read from stored data. It needs an LLM-judge pass — your
-                    local model can score it — or explicit feedback. Measured for real, never guessed.
+                  <div className="mt-3 flex items-end gap-1.5">
+                    <span className="text-[30px] leading-none font-semibold tabular-nums text-foreground">
+                      {checked ? pct(data.statements.supported / checked) : "—"}
+                    </span>
+                    <span className="mb-0.5 text-[12px] text-muted-foreground">supported by a file</span>
+                  </div>
+                  <p className="mt-1 text-[11.5px] text-muted-foreground">
+                    {checked
+                      ? `${fmtNum(checked)} statement${checked === 1 ? "" : "s"} in all answers, each compared with the files.`
+                      : "Appears once an answer has statements to check."}
                   </p>
+                  {checked > 0 && (
+                    <div className="mt-3.5 space-y-2">
+                      <SignalBar label={`Partly found (${fmtNum(data.statements.partial)})`} value={data.statements.partial / checked} color="var(--caution-foreground)" />
+                      <SignalBar label={`Not found (${fmtNum(data.statements.notFound)})`} value={data.statements.notFound / checked} color="var(--destructive)" />
+                    </div>
+                  )}
                 </Card>
               </Reveal>
             </div>
@@ -701,7 +707,7 @@ function AnalyticsPage() {
                             <span className="h-2.5 w-2.5 rounded-sm shrink-0" style={{ background: k.color }} />
                             <span className="text-foreground">{k.label}</span>
                             <span className="ml-auto tabular-nums text-muted-foreground">{k.count}</span>
-                            <span className="w-14 text-right tabular-nums text-muted-foreground/70">{fmtBytes(k.size)}</span>
+                            <span className="w-14 text-right tabular-nums text-muted-foreground/70">{fileSize(k.size)}</span>
                           </div>
                         ))}
                       </div>
@@ -721,7 +727,7 @@ function AnalyticsPage() {
                   {m.growth.length >= 2 ? (
                     <>
                       <div className="mt-1 text-[11px] text-muted-foreground">
-                        {fmtDay(m.growth[0].date)} → {fmtDay(m.growth[m.growth.length - 1].date)} · {fmtBytes(m.totalStorage)} retained
+                        {fmtDay(m.growth[0].date)} → {fmtDay(m.growth[m.growth.length - 1].date)} · {fileSize(m.totalStorage)} retained
                       </div>
                       <div className="mt-3">
                         <AreaChart
@@ -729,7 +735,7 @@ function AnalyticsPage() {
                           labels={m.growth.map((g) => fmtDay(g.date))}
                           height={150}
                           color="var(--source-foreground)"
-                          formatValue={(v) => fmtBytes(v)}
+                          formatValue={(v) => fileSize(v)}
                         />
                       </div>
                     </>
@@ -741,7 +747,7 @@ function AnalyticsPage() {
                         <div key={d.id} className="flex items-center gap-2 text-[12.5px]">
                           <FileText className="h-3.5 w-3.5 shrink-0 text-primary" />
                           <span className="truncate text-foreground">{d.name}</span>
-                          <span className="ml-auto shrink-0 tabular-nums text-muted-foreground/70">{fmtBytes(d.size)}</span>
+                          <span className="ml-auto shrink-0 tabular-nums text-muted-foreground/70">{fileSize(d.size)}</span>
                           <span className="w-16 shrink-0 text-right text-muted-foreground/60">{relTime(d.addedAt)}</span>
                         </div>
                       ))}

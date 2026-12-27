@@ -6,6 +6,7 @@ import { useMindvault, Document, FileKind } from "@/context/MindvaultContext";
 import { DocReader, OpenDoc } from "@/components/DocReader";
 import { Input } from "@/components/ui/input";
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import { fileSize } from "@/lib/file-size";
 
 export const Route = createFileRoute("/knowledge")({
   head: () => ({
@@ -73,7 +74,7 @@ function DocCard({ doc, index, tinted, onOpen }: { doc: Document; index: number;
       <p className="mt-1.5 text-[13px] leading-relaxed text-muted-foreground line-clamp-3">{doc.summary}</p>
       <div className="mt-3 flex items-center justify-between text-[11px] text-muted-foreground">
         <span>{relativeTime(doc.addedAt)}</span>
-        <span className="tabular-nums">{(doc.size / 1024).toFixed(0)} KB</span>
+        <span className="tabular-nums">{fileSize(doc.size)}</span>
       </div>
     </motion.article>
   );
@@ -121,7 +122,7 @@ function KnowledgePage() {
         <div className="flex items-end justify-between gap-4 mb-8">
           <div>
             <h1 className="font-serif text-3xl font-medium tracking-tight">Knowledge Base</h1>
-            <p className="mt-1.5 text-sm text-muted-foreground">{documents.length} documents indexed in your private vault.</p>
+            <p className="mt-1.5 text-sm text-muted-foreground">{documents.length} {documents.length === 1 ? "document" : "documents"} in your private vault.</p>
           </div>
           <button className="hidden sm:inline-flex items-center gap-1.5 rounded-lg bg-primary text-primary-foreground px-3 py-2 text-sm">
             <Plus className="h-3.5 w-3.5" /> New collection

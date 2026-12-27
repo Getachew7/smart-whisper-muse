@@ -12,6 +12,8 @@ import {
 import { useAccount } from "@/components/AccountGate";
 import * as api from "@/lib/api/mindvault";
 import { toast } from "sonner";
+import { UNREACHABLE, useBackAgain } from "@/lib/connection";
+import { titleOf } from "@/lib/title";
 
 // ============================================================================
 // TYPES — unchanged public shapes. Components depend on these.
@@ -165,8 +167,8 @@ interface MindvaultState {
   isStreaming: boolean;
   stopStreaming: () => void;
 
-  storageUsedMb: number;
-  storageQuotaMb: number;
+  /** Bytes of the documents in this workspace. */
+  storageUsed: number;
 
   // Connection state (new — used by the optional error banner; safe to ignore)
   backendError: string | null;
@@ -256,7 +258,7 @@ export function MindvaultProvider({ children }: { children: ReactNode }) {
   // Also shown on screen: the backend can refuse things, such as deleting a colleague's file.
   const setBackendError = useCallback((message: string | null) => {
     setError(message);
-    if (message) toast.error(message, { id: "backend-error" });
+    if (message && message !== UNREACHABLE) toast.error(message, { id: "backend-error" });     // for that there is ServerBanner
   }, []);
 
   const activeWorkspace =
@@ -318,6 +320,11 @@ export function MindvaultProvider({ children }: { children: ReactNode }) {
     void refreshWorkspaces();
   }, [refreshWorkspaces]);
 
+  const back = useBackAgain();
+  useEffect(() => {
+    if (back) void refreshWorkspaces();
+  }, [back, refreshWorkspaces]);
+
   // -------- When active workspace changes: load its threads + documents ------
   useEffect(() => {
     if (!activeWorkspaceId) return;
@@ -371,7 +378,7 @@ export function MindvaultProvider({ children }: { children: ReactNode }) {
       }
     })();
     return () => { cancelled = true; };
-  }, [activeWorkspaceId]);
+  }, [activeWorkspaceId, back]);
 
   // -------- Lazy-load messages when a thread becomes active ------------------
   useEffect(() => {
@@ -395,7 +402,7 @@ export function MindvaultProvider({ children }: { children: ReactNode }) {
       }
     })();
     return () => { cancelled = true; };
-  }, [activeThreadId, threads]);
+  }, [activeThreadId, threads, back]);
 
   // -------- Derived ----------------------------------------------------------
   const workspaceThreads = useMemo(
@@ -751,7 +758,7 @@ export function MindvaultProvider({ children }: { children: ReactNode }) {
         const isDefault = t.title === "New Conversation..." && t.messages.length === 0;
         return {
           ...t,
-          title: isDefault ? text.slice(0, 48).trim() || t.title : t.title,
+          title: isDefault ? titleOf(text) || t.title : t.title,
           messages: [...t.messages, userMsg, assistantMsg],
           updatedAt: Date.now(),
         };
@@ -960,8 +967,7 @@ export function MindvaultProvider({ children }: { children: ReactNode }) {
   const messages = activeThread?.messages ?? [];
 
   // Storage: real bytes from loaded documents (best-effort; per active workspace).
-  const storageUsedMb = documents.reduce((s, d) => s + d.size, 0) / 1_000_000;
-  const storageQuotaMb = 1024;
+  const storageUsed = documents.reduce((s, d) => s + d.size, 0);
 
   return (
     <MindvaultContext.Provider
@@ -999,8 +1005,7 @@ export function MindvaultProvider({ children }: { children: ReactNode }) {
         clearChat,
         isStreaming,
         stopStreaming,
-        storageUsedMb,
-        storageQuotaMb,
+        storageUsed,
         backendError,
       }}
     >

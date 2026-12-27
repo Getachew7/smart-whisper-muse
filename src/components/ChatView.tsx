@@ -1510,7 +1510,7 @@ export function ChatView() {
                 staged.length > 0
                   ? "Add a caption or question… (optional)"
                   : activeThread
-                  ? `Ask in ${activeThread.title}…`
+                  ? "Ask about your documents…"
                   : "Ask anything about your knowledge…"
               }
               className="w-full resize-none bg-transparent px-4 pt-3.5 pb-1 text-[15px] placeholder:text-muted-foreground/70 outline-none max-h-40 overflow-y-auto"

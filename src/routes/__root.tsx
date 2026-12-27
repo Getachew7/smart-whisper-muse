@@ -21,6 +21,8 @@ import { TooltipProvider } from "@/components/ui/tooltip";
 import { Toaster } from "@/components/ui/sonner";
 import { cn } from "@/lib/utils";
 import { Sun, Moon } from "lucide-react";
+import { ServerBanner } from "@/components/ServerBanner";
+import { useIsDown } from "@/lib/connection";
 
 /** Shows the active workspace in the top header (real context, not a placeholder). */
 function WorkspaceBadge() {
@@ -147,10 +149,18 @@ function ThemeToggle() {
 
 function LlmStatus() {
   const info = useModelInfo();
+  const down = useIsDown();
+  if (down) {
+    return (
+      <div className="flex items-center gap-2 text-[11px] text-destructive">
+        <span className="h-1.5 w-1.5 rounded-full bg-destructive" /> Not connected
+      </div>
+    );
+  }
   if (!info) return null;
   return (
-    <div className="flex items-center gap-2 text-[11px] text-muted-foreground">
-      <span className="h-1.5 w-1.5 rounded-full bg-source-foreground animate-pulse" />
+    <div className="flex items-center gap-2 text-[11px] text-muted-foreground" title={`Connected to MindVault. Answers are written by ${info.provider}, ${info.model}.`}>
+      <span className="h-1.5 w-1.5 rounded-full bg-source-foreground" />
       {info.provider} · {info.model}
     </div>
   );
@@ -182,6 +192,7 @@ function RootComponent() {
                     <LlmStatus />
                   </div>
                 </header>
+                <ServerBanner />
 
                 <div className="flex-1 flex min-h-0">
                   <main className="flex-1 min-w-0 min-h-0 flex flex-col">

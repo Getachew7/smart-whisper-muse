@@ -9,6 +9,7 @@ import { AdminOnly } from "@/components/AccountGate";
 import { BackupSettings, type BackupValues } from "@/components/BackupSettings";
 import { ProblemsNotice, RecentProblems, useProblemLog } from "@/components/RecentProblems";
 import { useMindvault } from "@/context/MindvaultContext";
+import { useBackAgain } from "@/lib/connection";
 
 export const Route = createFileRoute("/settings")({
   head: () => ({
@@ -157,10 +158,14 @@ function SettingsPage() {
   // initial embedding provider, to detect a change on save
   const [initialEmbProvider, setInitialEmbProvider] = useState<Provider>("LOCAL");
 
+  const back = useBackAgain();
+  const loaded = settings !== null;
   useEffect(() => {
+    if (loaded) return;                       // never over what somebody is typing
     (async () => {
       try {
         const s = await api.getSettings();
+        setLoadError(null);
         setSettings(s);
         setLlmProvider((s.llmProvider as LlmProvider) ?? "CLOUD");
         setCloudModel(s.cloudModel);
@@ -197,7 +202,7 @@ function SettingsPage() {
         setLoadError(e instanceof Error ? e.message : String(e));
       }
     })();
-  }, []);
+  }, [loaded, back]);
 
   const embProviderChanged = embProvider !== initialEmbProvider;
 
@@ -291,7 +296,6 @@ function SettingsPage() {
               <AlertTriangle className="h-4 w-4" /> Couldn't load settings
             </div>
             <p className="mt-1.5 text-muted-foreground">{loadError}</p>
-            <p className="mt-1.5 text-muted-foreground">Is the backend running on its port?</p>
           </div>
         </div>
       </div>
