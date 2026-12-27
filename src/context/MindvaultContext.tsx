@@ -75,6 +75,8 @@ export interface SourceRef {
   kind: FileKind;
   references?: number;
   readInFull?: boolean;
+  /** Does it support the answer? false: it was only searched. Missing: can't be told. */
+  used?: boolean;
   chunks?: SourceChunk[];
 }
 
@@ -761,7 +763,7 @@ export function MindvaultProvider({ children }: { children: ReactNode }) {
       try {
         for await (const evt of api.streamChat(threadId, text, { signal: ac.signal, agentic, deepSynthesis, inlineAttachments })) {
           if (evt.type === "sources") {
-            const sources: SourceRef[] = evt.sources.map((s) => ({ id: s.id, name: s.name, kind: s.kind, references: s.references, readInFull: s.readInFull, chunks: s.chunks }));
+            const sources: SourceRef[] = evt.sources.map((s) => ({ id: s.id, name: s.name, kind: s.kind, references: s.references, readInFull: s.readInFull, used: s.used, chunks: s.chunks }));
             patch((t) => ({
               ...t,
               messages: t.messages.map((m) => (m.id === assistantId ? { ...m, sources } : m)),
@@ -926,7 +928,7 @@ export function MindvaultProvider({ children }: { children: ReactNode }) {
     try {
       for await (const evt of api.streamChat(threadId, lastUserText, { signal: ac.signal })) {
         if (evt.type === "sources") {
-          const sources: SourceRef[] = evt.sources.map((s) => ({ id: s.id, name: s.name, kind: s.kind, references: s.references, readInFull: s.readInFull, chunks: s.chunks }));
+          const sources: SourceRef[] = evt.sources.map((s) => ({ id: s.id, name: s.name, kind: s.kind, references: s.references, readInFull: s.readInFull, used: s.used, chunks: s.chunks }));
           patch((t) => ({ ...t, messages: t.messages.map((m) => (m.id === assistantId ? { ...m, sources } : m)) }));
         } else if (evt.type === "delta" && evt.phase === "thinking") {
           patch((t) => ({ ...t, messages: t.messages.map((m) => (m.id === assistantId ? { ...m, thinking: (m.thinking ?? "") + evt.text } : m)) }));
@@ -1032,7 +1034,7 @@ function toChatMessage(m: api.ApiMessage): ChatMessage {
     id: m.id,
     role: m.role,
     content: m.content,
-    sources: m.sources?.map((s) => ({ id: s.id, name: s.name, kind: s.kind, references: s.references, readInFull: s.readInFull, chunks: s.chunks })),
+    sources: m.sources?.map((s) => ({ id: s.id, name: s.name, kind: s.kind, references: s.references, readInFull: s.readInFull, used: s.used, chunks: s.chunks })),
     provenance: m.provenance,
     createdAt: m.createdAt,
   };

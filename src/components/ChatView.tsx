@@ -311,7 +311,25 @@ function vaultFiles(documents: { id: string; name: string }[]): Vault {
   };
 }
 
-/* Source chips: shows a few inline, hides the rest behind a "+N more" toggle. */
+/** The files under an answer: `support` in the order of the numbers in the text, then others
+ *  that back it up, and `searched`, which were found for the question but back up nothing. */
+function sortSources(msg: ChatMessage, numbered: string[], vault: Vault): { support: SourceRef[]; searched: SourceRef[] } {
+  const same = (a: string, b: string) => a.toLowerCase() === b.toLowerCase();
+  const all = msg.sources ?? [];
+  const rest = all.filter((s) => !numbered.some((name) => same(s.name, name)));
+  return {
+    support: [
+      ...numbered.map(
+        (name) => all.find((s) => same(s.name, name)) ?? { id: vault.idOf("", name) ?? "", name, kind: "text" as FileKind },
+      ),
+      ...rest.filter((s) => s.used !== false),
+    ],
+    searched: rest.filter((s) => s.used === false),
+  };
+}
+
+/* Source chips: the files that support the answer, a few inline and the rest behind a "+N more"
+   toggle. Files that were only searched stay behind a toggle of their own. */
 function SourceList({
   msg,
   numbered,
@@ -327,24 +345,15 @@ function SourceList({
   onOpenDocument?: (d: OpenDoc) => void;
 }) {
   const [expanded, setExpanded] = useState(false);
+  const [showSearched, setShowSearched] = useState(false);
   const highlight = buildHighlightRegex(query);
-  // Numbered files first, in the answer's order, then the others that were used.
-  const same = (a: string, b: string) => a.toLowerCase() === b.toLowerCase();
-  const sources: SourceRef[] = [
-    ...numbered.map(
-      (name) =>
-        msg.sources?.find((s) => same(s.name, name)) ?? { id: vault.idOf("", name) ?? "", name, kind: "text" as FileKind },
-    ),
-    ...(msg.sources ?? []).filter((s) => !numbered.some((name) => same(s.name, name))),
-  ];
+  const { support: sources, searched } = sortSources(msg, numbered, vault);
   // Every number in the text should be findable here without a click, within reason.
   const MAX_INLINE = Math.max(3, Math.min(numbered.length, 6));
   const overflow = sources.length - MAX_INLINE;
   const visible = expanded ? sources : sources.slice(0, MAX_INLINE);
 
-  return (
-    <div className="flex flex-wrap justify-end gap-1.5 min-w-0 max-w-[60%]">
-      {visible.map((s, n) => {
+  const chip = (s: SourceRef, n: number, only: "support" | "searched") => {
         // No id: a file attached to the message, not a document in the vault.
         const attached = !s.id;
         const Icon = attached ? Paperclip : sourceIcon(s.kind);
@@ -357,11 +366,12 @@ function SourceList({
         // What the answer took from this file: the lines it was checked against, or what was found.
         const shown = target.targets.length ? target.targets : (s.chunks ?? []).map((c) => c.text);
         return (
-          <Popover key={s.id || `attached-${n}`}>
+          <Popover key={s.id || `${s.name}-${n}`}>
             <PopoverTrigger asChild>
               <button
                 className={cn(
-                  "group flex items-center gap-1.5 rounded-full border bg-source text-source-foreground hover:border-source-foreground/35 transition-all px-2.5 py-1 text-[11.5px]",
+                  "group flex items-center gap-1.5 rounded-full border hover:border-source-foreground/35 transition-all px-2.5 py-1 text-[11.5px]",
+                  only === "searched" ? "bg-transparent text-muted-foreground" : "bg-source text-source-foreground",
                   s.readInFull ? "border-source-foreground/15" : "border-dashed border-source-foreground/30",
                 )}
                 title={
@@ -371,8 +381,9 @@ function SourceList({
                     ? `Read in full — ${s.name}`
                     : `Found via search, not read in full — ${s.name}`
                 }
+                aria-label={only === "searched" ? `Also searched: ${s.name}` : undefined}
               >
-                {n < numbered.length ? (
+                {only === "support" && n < numbered.length ? (
                   <span className="shrink-0 text-[10.5px] font-semibold tabular-nums">{n + 1}</span>
                 ) : (
                   <Icon className="h-3 w-3 text-source-foreground/70 shrink-0" />
@@ -406,6 +417,11 @@ function SourceList({
                 )}
               </div>
               <div className="max-h-[min(18rem,calc(var(--radix-popover-content-available-height)-6rem))] space-y-2.5 overflow-y-auto px-3 py-2.5">
+                {only === "searched" && (
+                  <p className="text-[12px] leading-[1.55] text-foreground">
+                    Searched for your question, but nothing in the answer was matched to this file.
+                  </p>
+                )}
                 {shown.length > 0 ? (
                   shown.slice(0, 6).map((text, i) => (
                     <p
@@ -425,7 +441,8 @@ function SourceList({
                 ) : s.readInFull ? (
                   <p className="text-[12px] leading-[1.55] text-muted-foreground">
                     The agent read this document in full
-                    {count > 0 ? ` (${count} chunk${count === 1 ? "" : "s"})` : ""} — the answer is grounded in its complete text.
+                    {count > 0 ? ` (${count} chunk${count === 1 ? "" : "s"})` : ""}
+                    {only === "searched" ? "." : " — the answer is grounded in its complete text."}
                   </p>
                 ) : (
                   <p className="text-[12px] text-muted-foreground">No passage preview available for this source.</p>
@@ -454,7 +471,11 @@ function SourceList({
                     className="flex w-full items-center justify-center gap-1.5 rounded-md bg-primary px-2.5 py-1.5 text-[12px] font-medium text-primary-foreground transition-colors hover:bg-primary/90"
                   >
                     <BookOpen className="h-3.5 w-3.5" />
-                    {target.targets.length + target.about.length > 0 ? "Open at the cited passage" : "Open full document"}
+                    {target.targets.length + target.about.length === 0
+                      ? "Open full document"
+                      : only === "searched"
+                      ? "Open at the passage found"
+                      : "Open at the cited passage"}
                   </button>
                 </PopoverClose>
                 </div>
@@ -462,7 +483,21 @@ function SourceList({
             </PopoverContent>
           </Popover>
         );
-      })}
+  };
+
+  return (
+    <div className="flex min-w-0 max-w-[60%] flex-col items-end gap-1.5">
+      <div className="flex flex-wrap justify-end gap-1.5 min-w-0 max-w-full">
+      {visible.map((s, n) => chip(s, n, "support"))}
+      {!sources.length && (
+        <span
+          className="inline-flex items-center gap-1.5 pt-1 text-[11px] text-caution-foreground"
+          title="None of the files that were searched could be matched to this answer. Verify it before relying on it."
+        >
+          <ShieldAlert className="h-3 w-3 shrink-0" />
+          No file was found to support this
+        </span>
+      )}
       {overflow > 0 && (
         <button
           type="button"
@@ -471,6 +506,25 @@ function SourceList({
         >
           {expanded ? "Show less" : `+${overflow} more`}
         </button>
+      )}
+      </div>
+      {searched.length > 0 && (
+        <button
+          type="button"
+          aria-expanded={showSearched}
+          onClick={() => setShowSearched((v) => !v)}
+          title="Files that were searched for your question, but that nothing in the answer was matched to"
+          className="inline-flex items-center gap-1 text-[11px] text-muted-foreground transition-colors hover:text-foreground"
+        >
+          <Search className="h-2.5 w-2.5 shrink-0" />
+          {sources.length ? "Also searched" : "Searched"}: {searched.length} {searched.length === 1 ? "file" : "files"}
+          <ChevronDown className={cn("h-3 w-3 shrink-0 transition-transform", showSearched && "rotate-180")} />
+        </button>
+      )}
+      {showSearched && (
+        <div className="flex flex-wrap justify-end gap-1.5 min-w-0 max-w-full">
+          {searched.map((s, n) => chip(s, n, "searched"))}
+        </div>
       )}
     </div>
   );
@@ -1254,12 +1308,13 @@ export function ChatView() {
       .replace(/\s+/g, "-")
       .slice(0, 60) || "conversation";
 
-  // The files under an exported answer: first those it cites, then others that were found for it.
+  // The files under an exported answer: first those it cites, then others that support it. Not
+  // the ones that were only searched: on paper nothing would tell them apart.
   const exportSources = (m: (typeof messages)[number]): string[] => {
     if (m.role === "user" || !m.sources?.length) return [];
     const cited = numberCitations(m.content, [...documents.map((d) => d.name), ...m.sources.map((s) => s.name)]).files;
     const said = new Set(cited.map((n) => n.toLowerCase()));
-    return [...cited, ...m.sources.map((s) => s.name).filter((n) => !said.has(n.toLowerCase()))];
+    return [...cited, ...m.sources.filter((s) => s.used !== false).map((s) => s.name).filter((n) => !said.has(n.toLowerCase()))];
   };
 
   // Export the open conversation as Markdown — just the Q&A, with each answer's

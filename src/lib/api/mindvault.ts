@@ -77,6 +77,7 @@ interface WireSource {
   document_id: string;
   references?: number;
   read_in_full?: boolean;
+  used?: boolean;
   chunks?: { text: string; score?: number | null; chunk_index?: number | null }[];
 }
 
@@ -130,6 +131,8 @@ export interface ApiSource {
   kind: FileKind;
   references?: number;
   readInFull?: boolean;
+  /** Does it support the answer? false: it was only searched. Missing: can't be told. */
+  used?: boolean;
   chunks?: { text: string; score?: number | null; chunkIndex?: number | null }[];
 }
 
@@ -210,6 +213,7 @@ const mapSource = (s: WireSource): ApiSource => ({
   kind: kindFromFilename(s.filename),
   references: s.references,
   readInFull: s.read_in_full,
+  used: s.used,
   chunks: s.chunks?.map((c) => ({ text: c.text, score: c.score, chunkIndex: c.chunk_index })),
 });
 
