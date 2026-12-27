@@ -7,6 +7,7 @@ import * as api from "@/lib/api/mindvault";
 import type { ApiSettings, SettingsPatch } from "@/lib/api/mindvault";
 import { AdminOnly } from "@/components/AccountGate";
 import { BackupSettings, type BackupValues } from "@/components/BackupSettings";
+import { ProblemsNotice, RecentProblems, useProblemLog } from "@/components/RecentProblems";
 import { useMindvault } from "@/context/MindvaultContext";
 
 export const Route = createFileRoute("/settings")({
@@ -106,6 +107,7 @@ const ctxNum = (v: string): number | undefined => {
 
 function SettingsPage() {
   const { activeWorkspace } = useMindvault();
+  const problems = useProblemLog();
   const [settings, setSettings] = useState<ApiSettings | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
 
@@ -311,6 +313,8 @@ function SettingsPage() {
         <p className="mt-1.5 text-sm text-muted-foreground">
           Switch providers live — changes take effect on your next chat or upload. No restart needed.
         </p>
+
+        <ProblemsNotice problems={problems} />
 
         {/* LLM provider */}
         <section className="mt-8 rounded-2xl border border-border bg-card p-6">
@@ -558,6 +562,8 @@ function SettingsPage() {
             <span className="text-xs text-muted-foreground">Applies to your next chat or upload.</span>
           )}
         </div>
+
+        <RecentProblems problems={problems} />
       </div>
     </div>
   );

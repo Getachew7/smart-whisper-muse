@@ -57,6 +57,7 @@ import {
 import { cn } from "@/lib/utils";
 import { useMindvault, isBroken, Thread } from "@/context/MindvaultContext";
 import { useAccount } from "@/components/AccountGate";
+import { useNewProblems } from "@/components/RecentProblems";
 import { PasswordForm } from "@/components/PasswordForm";
 import { ShareWorkspace } from "@/components/ShareWorkspace";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
@@ -328,6 +329,12 @@ export function AppSidebar() {
   const pct = Math.min(100, (storageUsedMb / storageQuotaMb) * 100);
   const isOnChatRoute = pathname === "/";
   const brokenFiles = documents.filter(isBroken).length;
+  const newProblems = useNewProblems(user.role === "admin");
+  // What needs attention, by page: a small red number next to its name.
+  const badges: Record<string, { count: number; title: string }> = {
+    "/vault": { count: brokenFiles, title: `Answers can't use ${brokenFiles} file${brokenFiles === 1 ? "" : "s"} here` },
+    "/settings": { count: newProblems, title: `${newProblems} new problem${newProblems === 1 ? "" : "s"}. Open Settings to see what failed.` },
+  };
 
   const [renamingId, setRenamingId] = useState<string | null>(null);
   const [pendingDelete, setPendingDelete] = useState<Thread | null>(null);
@@ -447,6 +454,7 @@ export function AppSidebar() {
             <SidebarMenu>
               {visibleNav.map((item) => {
                 const active = pathname === item.url;
+                const badge = badges[item.url];
                 return (
                   <SidebarMenuItem key={item.url}>
                     <SidebarMenuButton asChild isActive={active} className="relative h-9">
@@ -460,15 +468,16 @@ export function AppSidebar() {
                         )}
                         <item.icon className="h-4 w-4 relative z-10" />
                         {!collapsed && <span className="relative z-10 text-sm">{item.title}</span>}
-                        {item.url === "/vault" && brokenFiles > 0 && (
+                        {!!badge?.count && (
                           <span
-                            title={`Answers can't use ${brokenFiles} file${brokenFiles === 1 ? "" : "s"} here`}
+                            title={badge.title}
+                            aria-label={badge.title}
                             className={cn(
                               "z-10 flex h-4 min-w-4 items-center justify-center rounded-full bg-destructive px-1 text-[10px] font-medium tabular-nums text-destructive-foreground",
                               collapsed ? "absolute right-0 top-0" : "relative ml-auto",
                             )}
                           >
-                            {brokenFiles}
+                            {badge.count > 99 ? "99+" : badge.count}
                           </span>
                         )}
                       </Link>

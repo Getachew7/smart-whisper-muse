@@ -966,6 +966,32 @@ export const getBackupStatus = (): Promise<BackupStatus> => http<BackupStatus>("
 /** Starts a backup; follow it with getBackupStatus. */
 export const backUpNow = (): Promise<BackupStatus> => http<BackupStatus>("/api/settings/backup", { method: "POST" });
 
+export interface Problem {
+  /** When it last happened. */
+  at: string;
+  first: string;
+  count: number;
+  area: string;
+  message: string;
+  detail: string;
+}
+
+export interface ProblemLog {
+  entries: Problem[];
+  more: boolean;
+  days: number;
+  /** Up to when this admin has seen the list, and how many problems came after that. */
+  seen: string;
+  new: number;
+}
+
+/** What went wrong lately, newest first. For admins. Holds no questions, answers or document text. */
+export const getProblems = () => http<ProblemLog>("/api/admin/problems");
+
+/** `at` is the time of the newest problem on the screen. */
+export const markProblemsSeen = (at: string) =>
+  http<{ seen: string }>("/api/admin/problems/seen", { method: "POST", body: JSON.stringify({ at }) });
+
 export const reembedWorkspace = async (
   workspaceId: string,
 ): Promise<{ reembedded: number; failed: number; errors: string[] }> => {

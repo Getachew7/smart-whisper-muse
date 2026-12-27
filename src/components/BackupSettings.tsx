@@ -11,7 +11,7 @@ export interface BackupValues {
 }
 
 /** "today at 1:00 PM", "tomorrow at 1:00 PM", "Dec 24 at 1:00 PM" */
-function when(iso: string): string {
+export function when(iso: string): string {
   const d = new Date(iso);
   const day = (x: Date) => new Date(x.getFullYear(), x.getMonth(), x.getDate()).getTime();
   const days = Math.round((day(d) - day(new Date())) / 86_400_000);
